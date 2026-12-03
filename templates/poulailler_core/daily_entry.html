@@ -16,14 +16,28 @@
     </p>
   </div>
   <div class="page-header-actions">
-    <a class="btn-app-secondary" href="{% url 'dashboard' %}">
+    {% if all_batches|length > 1 %}
+    <form method="get" class="d-inline-flex align-items-center me-2">
+      <div class="input-group input-group-sm">
+        <span class="input-group-text bg-white border-end-0 text-muted"><i class="bi bi-layers"></i></span>
+        <select name="batch" class="form-select border-start-0 ps-1 fw-semibold" onchange="this.form.submit()" aria-label="Choisir le lot">
+          {% for b in all_batches %}
+            <option value="{{ b.pk }}" {% if b.pk == batch.pk %}selected{% endif %}>
+              {{ b.name }} ({{ b.get_status_display }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+    </form>
+    {% endif %}
+    <a class="btn-app-secondary" href="{% url 'dashboard' %}?batch={{ batch.pk }}">
       <i class="bi bi-speedometer2"></i>
       <span>Tableau de bord</span>
     </a>
   </div>
 </div>
 
-<!-- Date Switcher / Mode Banner -->
+<!-- Batch & Date Switcher / Mode Banner -->
 <div class="app-card mb-4">
   <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
     <div class="d-flex align-items-center gap-3">
@@ -32,21 +46,29 @@
       </div>
       <div>
         <div class="fw-bold fs-6 text-dark">
-          Date sélectionnée : <span class="text-success">{{ target_date|date:'d/m/Y' }}</span> (Jour J{{ day_age }})
+          Lot : <span class="text-primary">{{ batch.name }}</span> · Date : <span class="text-success">{{ target_date|date:'d/m/Y' }}</span> (Jour J{{ day_age }})
         </div>
         <div class="small text-muted">
           {% if is_editing %}
-            <span class="text-warning fw-semibold"><i class="bi bi-pencil-fill me-1"></i> Mode modification :</span> Une saisie existe déjà pour cette date. Vous pouvez ajuster les valeurs ci-dessous.
+            <span class="text-warning fw-semibold"><i class="bi bi-pencil-fill me-1"></i> Mode modification :</span> Une saisie existe déjà pour cette date sur ce lot. Vous pouvez ajuster les valeurs ci-dessous.
           {% else %}
-            <span>Nouvelle saisie pour cette date.</span>
+            <span>Nouvelle saisie pour cette date sur le lot <strong>{{ batch.name }}</strong>.</span>
           {% endif %}
         </div>
       </div>
     </div>
 
-    <!-- Quick Date Selector -->
-    <form method="get" class="d-flex align-items-center gap-2">
-      <label for="date-selector" class="small fw-semibold text-muted mb-0">Changer de date :</label>
+    <!-- Quick Batch & Date Selector -->
+    <form method="get" class="d-flex flex-wrap align-items-center gap-2">
+      <label for="batch-selector" class="small fw-semibold text-muted mb-0">Lot :</label>
+      <select id="batch-selector" name="batch" class="form-select form-select-sm" style="width: auto;" onchange="this.form.submit()">
+        {% for b in all_batches %}
+          <option value="{{ b.pk }}" {% if b.pk == batch.pk %}selected{% endif %}>
+            {{ b.name }} ({{ b.get_status_display }})
+          </option>
+        {% endfor %}
+      </select>
+      <label for="date-selector" class="small fw-semibold text-muted mb-0 ms-2">Date :</label>
       <input type="date" id="date-selector" name="date" value="{{ target_date|date:'Y-m-d' }}" class="form-control form-control-sm" style="width: auto;" onchange="this.form.submit()">
     </form>
   </div>
@@ -64,6 +86,7 @@
 
 <form method="post" class="app-form-card mb-5">
   {% csrf_token %}
+  <input type="hidden" name="batch" value="{{ batch.pk }}">
   <fieldset {% if not user.is_staff %}disabled{% endif %}>
 
   {% if form.non_field_errors %}
@@ -222,7 +245,7 @@
     </div>
 
     {% if is_editing and user.is_staff %}
-    <a class="btn-app-danger small py-1 px-3" href="{% url 'daily-entry-delete' target_date|date:'Y-m-d' %}">
+    <a class="btn-app-danger small py-1 px-3" href="{% url 'daily-entry-delete' target_date|date:'Y-m-d' %}?batch={{ batch.pk }}">
       <i class="bi bi-trash3"></i>
       <span>Supprimer cette saisie</span>
     </a>
@@ -304,11 +327,11 @@
             {% endif %}
           </td>
           <td class="text-end text-nowrap">
-            <a class="btn-app-secondary py-1 px-3 small me-1 d-inline-flex" href="?date={{ entry.date|date:'Y-m-d' }}" title="{% if user.is_staff %}Modifier cette saisie{% else %}Consulter cette date{% endif %}">
+            <a class="btn-app-secondary py-1 px-3 small me-1 d-inline-flex" href="?batch={{ batch.pk }}&date={{ entry.date|date:'Y-m-d' }}" title="{% if user.is_staff %}Modifier cette saisie{% else %}Consulter cette date{% endif %}">
               <i class="bi bi-{% if user.is_staff %}pencil-fill{% else %}eye{% endif %} me-1"></i> {% if user.is_staff %}Modifier{% else %}Consulter{% endif %}
             </a>
             {% if user.is_staff %}
-            <a class="btn-app-danger py-1 px-2 small d-inline-flex" href="{% url 'daily-entry-delete' entry.date|date:'Y-m-d' %}" title="Supprimer">
+            <a class="btn-app-danger py-1 px-2 small d-inline-flex" href="{% url 'daily-entry-delete' entry.date|date:'Y-m-d' %}?batch={{ batch.pk }}" title="Supprimer">
               <i class="bi bi-trash3"></i>
             </a>
             {% endif %}

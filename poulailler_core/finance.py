@@ -141,6 +141,15 @@ def sync_feed_inventory_expense(inventory):
         if inventory.supplier:
             designation += f" - {inventory.supplier}"
 
+    # If the stock was received for free (0 FCFA), do not create or keep a positive Expense
+    if total_amount <= Decimal("0.00"):
+        if inventory.expense_id:
+            old_exp_id = inventory.expense_id
+            FeedInventory.objects.filter(pk=inventory.pk).update(expense=None)
+            inventory.expense = None
+            Expense.objects.filter(pk=old_exp_id).delete()
+        return None
+
     if inventory.expense_id:
         try:
             expense = Expense.objects.get(pk=inventory.expense_id)
@@ -174,7 +183,7 @@ def sync_all_feed_expenses():
 
     active_batch = Batch.objects.filter(status=Batch.Status.ACTIVE).first()
     for inv in FeedInventory.objects.select_related("expense", "batch"):
-        if not inv.expense_id:
+        if not inv.expense_id and inv.total_cost > Decimal("0.00"):
             if not inv.batch_id and active_batch:
                 inv.batch = active_batch
                 FeedInventory.objects.filter(pk=inv.pk).update(batch=active_batch)

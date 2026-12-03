@@ -1,28 +1,86 @@
 {% extends 'base.html' %}
-{% block title %}Finances & Trésorerie · Gestion Chair{% endblock %}
+{% block title %}Finances{% if selected_batch_obj %} · {{ selected_batch_obj.name }}{% endif %} · Gestion Chair{% endblock %}
 
 {% block content %}
 <div class="page-header">
   <div class="page-header-info">
     <div class="d-flex align-items-center gap-2">
       <span class="page-tag"><i class="bi bi-safe2 text-success"></i> TRÉSORERIE & REMBOURSEMENTS</span>
+      {% if selected_batch_obj %}
+        <span class="app-badge badge-success-soft fw-bold">{{ selected_batch_obj.name }}</span>
+      {% elif selected_batch == 'general' %}
+        <span class="app-badge badge-neutral-soft fw-bold">Charges fixes ferme</span>
+      {% else %}
+        <span class="app-badge badge-info-soft fw-bold">Cumul global (Tous les lots)</span>
+      {% endif %}
     </div>
-    <h1 class="page-title">Finances, Caisse & Suivi des Prêteurs</h1>
+    <h1 class="page-title">
+      {% if selected_batch_obj %}
+        Finances · {{ selected_batch_obj.name }}
+      {% elif selected_batch == 'general' %}
+        Finances · Charges fixes ferme
+      {% else %}
+        Finances · Vue globale de la ferme
+      {% endif %}
+    </h1>
     <p class="page-subtitle">
-      Suivez en temps réel l'argent disponible dans la caisse, étiquetez qui a financé chaque dépense (un ou plusieurs prêteurs) et visualisez combien vous devez à chacun.
+      {% if selected_batch_obj %}
+        Trésorerie, caisse disponible et dettes prêteurs propres au lot <strong>{{ selected_batch_obj.name }}</strong> (démarré le {{ selected_batch_obj.start_date|date:'d/m/Y' }}).
+      {% else %}
+        Suivez l'argent disponible dans la caisse, étiquetez qui a financé chaque dépense et visualisez combien vous devez à chacun.
+      {% endif %}
     </p>
   </div>
   <div class="page-header-actions">
-    {% if user.is_staff %}
-    <a class="btn-app-secondary" href="{% url 'sale-list' %}">
+    <a class="btn-app-secondary" href="{% url 'sale-list' %}{% if selected_batch_obj %}?batch={{ selected_batch_obj.pk }}{% endif %}">
       <i class="bi bi-cart-check"></i>
-      <span>Voir les ventes</span>
+      <span>Ventes{% if selected_batch_obj %} du lot{% endif %}</span>
     </a>
-    <a class="btn-app-primary" href="{% url 'expense-create' %}">
+    {% if user.is_staff %}
+    <a class="btn-app-primary" href="{% url 'expense-create' %}?next=finances{% if selected_batch_obj %}&batch={{ selected_batch_obj.pk }}{% endif %}">
       <i class="bi bi-plus-circle-fill"></i>
-      <span>Nouvelle dépense financée</span>
+      <span>Nouvelle dépense{% if selected_batch_obj %} ({{ selected_batch_obj.name }}){% endif %}</span>
     </a>
     {% endif %}
+  </div>
+</div>
+
+<!-- 0. Sélecteur de Lot dédié (chaque lot a ses propres Finances) -->
+<div class="app-card mb-4">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+    <div class="small fw-bold text-uppercase text-muted">
+      <i class="bi bi-layers me-1 text-primary"></i> Choisir les finances d'un lot
+    </div>
+    <form method="get" class="d-inline-flex align-items-center gap-2">
+      <select name="batch" class="form-select form-select-sm fw-semibold" style="width: auto;" onchange="this.form.submit()" aria-label="Sélectionner le lot">
+        {% for b in batches %}
+          <option value="{{ b.pk }}" {% if selected_batch == b.pk|stringformat:'s' %}selected{% endif %}>
+            {{ b.name }} ({{ b.get_status_display }})
+          </option>
+        {% endfor %}
+        <option value="general" {% if selected_batch == 'general' %}selected{% endif %}>Charges fixes ferme (sans lot)</option>
+        <option value="all" {% if selected_batch == 'all' %}selected{% endif %}>Cumul global (Tous les lots)</option>
+      </select>
+    </form>
+  </div>
+  <div class="d-flex flex-wrap gap-2">
+    {% for b in batches %}
+      <a href="{% url 'batch-finances' b.pk %}"
+         class="btn btn-sm {% if selected_batch == b.pk|stringformat:'s' %}btn-success fw-bold{% else %}btn-outline-secondary{% endif %}">
+        <i class="bi bi-layers me-1"></i> {{ b.name }}
+        {% if b.status == 'active' %}
+          <span class="badge {% if selected_batch == b.pk|stringformat:'s' %}bg-white text-success{% else %}bg-success-subtle text-success{% endif %} ms-1">Actif</span>
+        {% endif %}
+      </a>
+    {% endfor %}
+    <a href="{% url 'finance-dashboard' %}?batch=general"
+       class="btn btn-sm {% if selected_batch == 'general' %}btn-dark fw-bold{% else %}btn-outline-secondary{% endif %}">
+      <i class="bi bi-house me-1"></i> Charges fixes ferme
+    </a>
+    <a href="{% url 'finance-dashboard' %}?batch=all"
+       class="btn btn-sm {% if selected_batch == 'all' %}btn-primary fw-bold{% else %}btn-outline-primary{% endif %}">
+      <i class="bi bi-collection me-1"></i> Tous les lots (Cumul)
+    </a>
   </div>
 </div>
 
@@ -116,7 +174,7 @@
       </div>
     </div>
     {% if selected_lender %}
-      <a href="{% url 'finance-dashboard' %}{% if selected_batch %}?batch={{ selected_batch }}{% endif %}" class="btn-app-secondary btn-sm">
+      <a href="{% if selected_batch_obj %}{% url 'batch-finances' selected_batch_obj.pk %}{% else %}{% url 'finance-dashboard' %}?batch={{ selected_batch }}{% endif %}" class="btn-app-secondary btn-sm">
         <i class="bi bi-x-circle"></i> Afficher tous les prêteurs
       </a>
     {% endif %}
@@ -215,7 +273,7 @@
       </div>
     </div>
   </div>
-  <a href="{% url 'finance-dashboard' %}" class="btn-app-secondary btn-sm">
+  <a href="{% if selected_batch_obj %}{% url 'batch-finances' selected_batch_obj.pk %}{% else %}{% url 'finance-dashboard' %}?batch={{ selected_batch }}{% endif %}" class="btn-app-secondary btn-sm">
     <i class="bi bi-arrow-counterclockwise"></i> Réinitialiser le filtre
   </a>
 </div>
@@ -224,32 +282,21 @@
 <!-- 4. Filtres du Journal de Trésorerie & Dépenses -->
 <div class="app-card mb-4" id="expensesLedger">
   <form method="get" class="row g-2 align-items-end">
-    <div class="col-md-4">
-      <label class="form-label mb-1" for="filter-finance-batch">
-        <i class="bi bi-layers me-1 text-muted"></i> Lot concerné
-      </label>
-      <select id="filter-finance-batch" name="batch" class="form-select form-select-sm" onchange="this.form.submit()">
-        <option value="">Tous les lots & exploitation</option>
-        <option value="general" {% if selected_batch == 'general' %}selected{% endif %}>Charges fixes ferme (sans lot)</option>
-        {% for b in batches %}
-          <option value="{{ b.pk }}" {% if selected_batch == b.pk|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>
-        {% endfor %}
-      </select>
-    </div>
+    <input type="hidden" name="batch" value="{{ selected_batch }}">
 
-    <div class="col-md-3">
+    <div class="col-md-5">
       <label class="form-label mb-1" for="filter-finance-lender">
-        <i class="bi bi-person-check me-1 text-muted"></i> Filtrer par prêteur
+        <i class="bi bi-person-check me-1 text-muted"></i> Filtrer par prêteur{% if selected_batch_obj %} ({{ selected_batch_obj.name }}){% endif %}
       </label>
       <select id="filter-finance-lender" name="lender" class="form-select form-select-sm" onchange="this.form.submit()">
         <option value="">Tous les prêteurs</option>
-        {% for l_name in existing_lenders %}
+        {% for l_name in lot_lenders %}
           <option value="{{ l_name }}" {% if selected_lender|lower == l_name|lower %}selected{% endif %}>{{ l_name }}</option>
         {% endfor %}
       </select>
     </div>
 
-    <div class="col-md-3">
+    <div class="col-md-5">
       <label class="form-label mb-1" for="filter-finance-source">
         <i class="bi bi-tag me-1 text-muted"></i> Origine des fonds / Statut
       </label>
@@ -263,7 +310,7 @@
     </div>
 
     <div class="col-md-2">
-      <a href="{% url 'finance-dashboard' %}" class="btn-app-secondary btn-sm w-100 justify-content-center">
+      <a href="{% if selected_batch_obj %}{% url 'batch-finances' selected_batch_obj.pk %}{% else %}{% url 'finance-dashboard' %}?batch={{ selected_batch }}{% endif %}" class="btn-app-secondary btn-sm w-100 justify-content-center">
         <i class="bi bi-arrow-counterclockwise"></i> Reset
       </a>
     </div>

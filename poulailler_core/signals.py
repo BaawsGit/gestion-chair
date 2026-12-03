@@ -48,11 +48,15 @@ def sync_batch_treatments(batch):
 
 @receiver(post_save, sender=Batch)
 def create_batch_schedule(sender, instance, **kwargs):
+    if kwargs.get("raw"):
+        return
     sync_batch_treatments(instance)
 
 
 @receiver(post_save, sender=ProphylaxisProgram)
 def update_active_batch_schedules(sender, instance, **kwargs):
+    if kwargs.get("raw"):
+        return
     if instance.is_active:
         for batch in Batch.objects.filter(status=Batch.Status.ACTIVE).iterator():
             sync_batch_treatments(batch)
@@ -60,7 +64,7 @@ def update_active_batch_schedules(sender, instance, **kwargs):
 
 @receiver(post_save, sender=FeedInventory)
 def sync_feed_inventory_on_save(sender, instance, **kwargs):
-    if getattr(instance, "_skip_sync_signal", False):
+    if kwargs.get("raw") or getattr(instance, "_skip_sync_signal", False):
         return
     from .finance import sync_feed_inventory_expense
     instance._skip_sync_signal = True

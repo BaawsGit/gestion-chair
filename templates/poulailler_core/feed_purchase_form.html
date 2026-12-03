@@ -221,13 +221,13 @@
       if (mode === 'retail') {
         if (sectionBags) sectionBags.style.display = 'none';
         if (sectionRetail) sectionRetail.style.display = 'block';
-        if (lblUnitPrice) lblUnitPrice.innerHTML = 'Prix par kilogramme (FCFA / kg) <span class="text-danger">*</span>';
-        if (helpUnitPrice) helpUnitPrice.textContent = 'Exemple : 1 000 FCFA pour 1 kg.';
+        if (lblUnitPrice) lblUnitPrice.innerHTML = 'Prix par kilogramme (FCFA / kg) <span class="text-muted fw-normal">(0 si gratuit)</span>';
+        if (helpUnitPrice) helpUnitPrice.textContent = 'Exemple : 1 000 FCFA pour 1 kg (mettez 0 si offert / gratuit).';
       } else {
         if (sectionBags) sectionBags.style.display = 'block';
         if (sectionRetail) sectionRetail.style.display = 'none';
-        if (lblUnitPrice) lblUnitPrice.innerHTML = 'Prix du sac (FCFA / sac) <span class="text-danger">*</span>';
-        if (helpUnitPrice) helpUnitPrice.textContent = 'Exemple : 22 500 FCFA le sac.';
+        if (lblUnitPrice) lblUnitPrice.innerHTML = 'Prix du sac (FCFA / sac) <span class="text-muted fw-normal">(0 si gratuit)</span>';
+        if (helpUnitPrice) helpUnitPrice.textContent = 'Exemple : 22 500 FCFA le sac (mettez 0 si sacs offerts / gratuits).';
       }
       recalculate();
     }
@@ -244,16 +244,20 @@
         const qty = parseFloat(inputQtyKg ? inputQtyKg.value : 0) || 0;
         totalKg = qty;
         totalCost = qty * unitPrice;
-        if (qty > 0 && unitPrice > 0) {
-          summaryText = `${qty.toFixed(1)} kg achetés à ${unitPrice.toLocaleString('fr-FR')} FCFA/kg`;
+        if (qty > 0) {
+          summaryText = unitPrice > 0
+            ? `${qty.toFixed(1)} kg achetés à ${unitPrice.toLocaleString('fr-FR')} FCFA/kg`
+            : `${qty.toFixed(1)} kg reçus gratuitement (0 FCFA)`;
         }
       } else {
         const bags = parseFloat(inputBags ? inputBags.value : 0) || 0;
         const weight = parseFloat(inputWeight ? inputWeight.value : 0) || 50;
         totalKg = bags * weight;
         totalCost = bags * unitPrice;
-        if (bags > 0 && unitPrice > 0) {
-          summaryText = `${bags} sac(s) de ${weight} kg (${totalKg.toFixed(1)} kg) à ${unitPrice.toLocaleString('fr-FR')} FCFA/sac`;
+        if (bags > 0) {
+          summaryText = unitPrice > 0
+            ? `${bags} sac(s) de ${weight} kg (${totalKg.toFixed(1)} kg) à ${unitPrice.toLocaleString('fr-FR')} FCFA/sac`
+            : `${bags} sac(s) de ${weight} kg (${totalKg.toFixed(1)} kg) reçus gratuitement (0 FCFA)`;
         }
       }
 

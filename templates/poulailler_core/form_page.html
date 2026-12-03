@@ -62,6 +62,7 @@
 <script>
 document.addEventListener('DOMContentLoaded', () => {
   const saleTypeSelect = document.getElementById('id_sale_type');
+  const pricingModeSelect = document.getElementById('id_pricing_mode');
   const qtyInput = document.getElementById('id_quantity_sold');
   const weightInput = document.getElementById('id_total_weight_kg');
   const priceInput = document.getElementById('id_unit_price');
@@ -79,10 +80,14 @@ document.addEventListener('DOMContentLoaded', () => {
     amtPaidInput.closest('div').appendChild(breakdownBanner);
   }
 
+  const getPricingMode = () => (pricingModeSelect ? pricingModeSelect.value : 'unit');
+
   const renderBreakdown = () => {
     if (!breakdownBanner || !totalInput) return;
     const saleType = saleTypeSelect ? saleTypeSelect.value : 'chicken';
+    const pricingMode = getPricingMode();
     const qty = qtyInput ? (parseInt(qtyInput.value, 10) || 0) : 0;
+    const weight = weightInput ? (parseFloat(weightInput.value) || 0) : 0;
     const qtyPaid = qtyPaidInput ? (parseInt(qtyPaidInput.value, 10) || 0) : 0;
     const total = parseFloat(totalInput.value) || 0;
     const amtPaid = amtPaidInput ? (parseFloat(amtPaidInput.value) || 0) : 0;
@@ -91,7 +96,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const fmt = (v) => window.formatNumber ? window.formatNumber(Math.round(v)) : Math.round(v);
 
-    if (saleType === 'chicken' && qty > 0) {
+    if (pricingMode === 'kg') {
+      const weightLabel = weight > 0 ? `${weight} kg` : 'vente au kilo';
+      const birdsInfo = (saleType === 'chicken' && qty > 0) ? ` · ${qty} sujet(s)` : '';
+      breakdownBanner.innerHTML = `
+        <div class="fw-bold text-dark mb-1"><i class="bi bi-calculator me-1 text-primary"></i> Récapitulatif de la vente au kilo (${weightLabel}${birdsInfo}) :</div>
+        <div class="d-flex flex-wrap gap-3">
+          <span class="text-success fw-semibold">
+            <i class="bi bi-check-circle-fill me-1"></i> Encaissé en caisse : ${fmt(amtPaid)} FCFA
+          </span>
+          <span class="${remAmt > 0 ? 'text-danger fw-semibold' : 'text-muted'}">
+            <i class="bi bi-hourglass-split me-1"></i> Reste à payer : ${fmt(remAmt)} FCFA
+          </span>
+        </div>
+      `;
+    } else if (saleType === 'chicken' && qty > 0) {
       breakdownBanner.innerHTML = `
         <div class="fw-bold text-dark mb-1"><i class="bi bi-calculator me-1 text-primary"></i> Récapitulatif de la commande (${qty} sujets) :</div>
         <div class="d-flex flex-wrap gap-3">
@@ -120,33 +139,32 @@ document.addEventListener('DOMContentLoaded', () => {
   const updateTotal = (source) => {
     if (!priceInput || !totalInput) return;
     const saleType = saleTypeSelect ? saleTypeSelect.value : 'chicken';
+    const pricingMode = getPricingMode();
     const price = parseFloat(priceInput.value);
     const qty = qtyInput ? parseFloat(qtyInput.value) : NaN;
+    const weight = weightInput ? parseFloat(weightInput.value) : NaN;
 
     if (!isNaN(price) && price > 0) {
-      if (saleType === 'giblets') {
-        const weight = weightInput ? parseFloat(weightInput.value) : NaN;
-        if (!isNaN(weight) && weight > 0 && (isNaN(qty) || qty <= 1)) {
+      if (pricingMode === 'kg') {
+        if (!isNaN(weight) && weight > 0 && source !== 'qty') {
           totalInput.value = (weight * price).toFixed(2);
-        } else if (!isNaN(qty) && qty > 0) {
-          totalInput.value = (qty * price).toFixed(2);
         }
-      } else if (!isNaN(qty) && qty > 0) {
+      } else if (!isNaN(qty) && qty > 0 && source !== 'weight') {
         totalInput.value = (qty * price).toFixed(2);
       }
     }
 
     const total = parseFloat(totalInput.value) || 0;
-    if (statusSelect && qtyPaidInput && amtPaidInput) {
+    if (statusSelect && amtPaidInput) {
       if (source === 'status') {
         if (statusSelect.value === 'paid') {
-          if (!isNaN(qty) && qty > 0) qtyPaidInput.value = qty;
+          if (qtyPaidInput && !isNaN(qty) && qty > 0) qtyPaidInput.value = qty;
           if (total > 0) amtPaidInput.value = total.toFixed(2);
         } else if (statusSelect.value === 'credit') {
-          qtyPaidInput.value = '0';
+          if (qtyPaidInput) qtyPaidInput.value = '0';
           amtPaidInput.value = '0.00';
         }
-      } else if (source === 'qty_paid') {
+      } else if (source === 'qty_paid' && pricingMode === 'unit' && qtyPaidInput) {
         const qp = parseInt(qtyPaidInput.value, 10);
         if (!isNaN(qp) && qp >= 0) {
           if (!isNaN(price) && price > 0) {
@@ -165,7 +183,7 @@ document.addEventListener('DOMContentLoaded', () => {
       } else if (source === 'amt_paid') {
         const ap = parseFloat(amtPaidInput.value);
         if (!isNaN(ap) && ap >= 0) {
-          if (!isNaN(price) && price > 0 && saleType === 'chicken') {
+          if (pricingMode === 'unit' && qtyPaidInput && !isNaN(price) && price > 0 && saleType === 'chicken') {
             qtyPaidInput.value = Math.min(Math.floor(ap / price), !isNaN(qty) ? qty : Math.floor(ap / price));
           }
           if (total > 0) {
@@ -179,17 +197,17 @@ document.addEventListener('DOMContentLoaded', () => {
           }
         }
       } else {
-        // Quantity or price changed
+        // Quantity, weight, or price changed
         if (statusSelect.value === 'paid') {
-          if (!isNaN(qty) && qty > 0) qtyPaidInput.value = qty;
+          if (qtyPaidInput && !isNaN(qty) && qty > 0) qtyPaidInput.value = qty;
           if (total > 0) amtPaidInput.value = total.toFixed(2);
-        } else if (statusSelect.value === 'partial') {
+        } else if (statusSelect.value === 'partial' && pricingMode === 'unit' && qtyPaidInput) {
           const qp = parseInt(qtyPaidInput.value, 10);
           if (!isNaN(qp) && qp > 0 && !isNaN(price) && price > 0) {
             amtPaidInput.value = (qp * price).toFixed(2);
           }
         } else if (statusSelect.value === 'credit') {
-          qtyPaidInput.value = '0';
+          if (qtyPaidInput) qtyPaidInput.value = '0';
           amtPaidInput.value = '0.00';
         }
       }
@@ -204,40 +222,111 @@ document.addEventListener('DOMContentLoaded', () => {
   if (qtyPaidInput) qtyPaidInput.addEventListener('input', () => updateTotal('qty_paid'));
   if (amtPaidInput) amtPaidInput.addEventListener('input', () => updateTotal('amt_paid'));
 
-  if (saleTypeSelect && qtyInput && priceInput) {
+  if (saleTypeSelect && qtyInput && priceInput && weightInput && totalInput) {
     const qtyWrapper = qtyInput.closest('div');
+    const weightWrapper = weightInput.closest('div');
+    const priceWrapper = priceInput.closest('div');
+    const totalWrapper = totalInput.closest('div');
+    const fieldsContainer = totalWrapper ? totalWrapper.parentElement : null;
     const qtyPaidWrapper = qtyPaidInput ? qtyPaidInput.closest('div') : null;
+
     const qtyLabel = document.querySelector('label[for="id_quantity_sold"]');
     const weightLabel = document.querySelector('label[for="id_total_weight_kg"]');
     const priceLabel = document.querySelector('label[for="id_unit_price"]');
 
-    const updateSaleTypeUI = () => {
-      const val = saleTypeSelect.value;
-      if (val === 'giblets') {
-        if (qtyWrapper) qtyWrapper.style.display = 'none';
-        if (qtyPaidWrapper) qtyPaidWrapper.style.display = 'none';
-        qtyInput.value = '1';
-        if (weightLabel) weightLabel.innerHTML = 'Poids / Quantité d\'abats vendue (en kg) <span class="text-danger">*</span>';
-        if (weightInput && !weightInput.value) weightInput.value = '1';
-        if (priceLabel) priceLabel.innerHTML = 'Prix du kg d\'abats (FCFA) <span class="text-danger">*</span>';
-      } else if (val === 'other') {
-        if (qtyWrapper) qtyWrapper.style.display = '';
-        if (qtyPaidWrapper) qtyPaidWrapper.style.display = '';
-        if (qtyLabel) qtyLabel.innerHTML = 'Quantité vendue (sacs, lots ou unités) <span class="text-danger">*</span>';
-        if (weightLabel) weightLabel.innerHTML = 'Poids total (kg) - optionnel';
-        if (priceLabel) priceLabel.innerHTML = 'Prix unitaire (FCFA) <span class="text-danger">*</span>';
-        if (!qtyInput.value) qtyInput.value = '1';
-      } else {
-        if (qtyWrapper) qtyWrapper.style.display = '';
-        if (qtyPaidWrapper) qtyPaidWrapper.style.display = '';
-        if (qtyLabel) qtyLabel.innerHTML = 'Quantité commandée / vendue (nombre de poulets) <span class="text-danger">*</span>';
-        if (weightLabel) weightLabel.innerHTML = 'Poids total pesé (kg) - optionnel';
-        if (priceLabel) priceLabel.innerHTML = 'Prix unitaire par poulet (FCFA) <span class="text-danger">*</span>';
+    const updateSaleUI = (source) => {
+      const saleType = saleTypeSelect.value;
+      if (source === 'sale_type' && pricingModeSelect) {
+        if (saleType === 'giblets') {
+          pricingModeSelect.value = 'kg';
+        }
       }
+      const pricingMode = getPricingMode();
+
+      if (pricingMode === 'kg') {
+        // Priority order for selling by kilo: Weight (kg) -> Price per kg -> Optional bird count -> Total
+        if (fieldsContainer && totalWrapper && weightWrapper && priceWrapper && qtyWrapper) {
+          fieldsContainer.insertBefore(weightWrapper, totalWrapper);
+          fieldsContainer.insertBefore(priceWrapper, totalWrapper);
+          fieldsContainer.insertBefore(qtyWrapper, totalWrapper);
+        }
+
+        if (weightLabel) {
+          weightLabel.innerHTML = saleType === 'giblets'
+            ? 'Poids / Quantité d\'abats vendue (en kg) <span class="text-danger">*</span>'
+            : 'Nombre de kilogrammes vendus (kg) <span class="text-danger">*</span>';
+        }
+        weightInput.required = true;
+        weightInput.placeholder = saleType === 'giblets' ? 'ex. 1 ou 1.5' : 'ex. 20';
+
+        if (priceLabel) {
+          priceLabel.innerHTML = saleType === 'giblets'
+            ? 'Prix du kilogramme d\'abats (FCFA / kg) <span class="text-danger">*</span>'
+            : 'Prix du kilogramme (FCFA / kg) <span class="text-danger">*</span>';
+        }
+        priceInput.placeholder = 'ex. 2000';
+
+        if (saleType === 'giblets') {
+          if (qtyWrapper) qtyWrapper.style.display = 'none';
+          qtyInput.required = false;
+        } else {
+          if (qtyWrapper) qtyWrapper.style.display = '';
+          qtyInput.required = false;
+          qtyInput.placeholder = 'Optionnel : nombre de sujets correspondant (ex. 10)';
+          if (qtyLabel) {
+            qtyLabel.innerHTML = saleType === 'chicken'
+              ? 'Nombre de poulets correspondants <span class="text-muted fw-normal">(Optionnel)</span>'
+              : 'Nombre d\'unités correspondantes <span class="text-muted fw-normal">(Optionnel)</span>';
+          }
+        }
+        if (qtyPaidWrapper) qtyPaidWrapper.style.display = 'none';
+      } else {
+        // Priority order for selling by unit: Quantity -> Unit price -> Optional weight -> Total
+        if (fieldsContainer && totalWrapper && qtyWrapper && priceWrapper && weightWrapper) {
+          fieldsContainer.insertBefore(qtyWrapper, totalWrapper);
+          fieldsContainer.insertBefore(priceWrapper, totalWrapper);
+          fieldsContainer.insertBefore(weightWrapper, totalWrapper);
+        }
+
+        if (qtyWrapper) qtyWrapper.style.display = '';
+        qtyInput.required = (saleType === 'chicken');
+        qtyInput.placeholder = saleType === 'chicken' ? 'ex. 10 ou 40' : 'ex. 1 ou 5';
+        if (qtyLabel) {
+          if (saleType === 'chicken') {
+            qtyLabel.innerHTML = 'Quantité commandée / vendue (nombre de poulets) <span class="text-danger">*</span>';
+          } else if (saleType === 'giblets') {
+            qtyLabel.innerHTML = 'Nombre de lots / sachets d\'abats <span class="text-danger">*</span>';
+          } else {
+            qtyLabel.innerHTML = 'Quantité vendue (sacs, lots ou unités) <span class="text-danger">*</span>';
+          }
+        }
+
+        if (priceLabel) {
+          priceLabel.innerHTML = saleType === 'chicken'
+            ? 'Prix unitaire par poulet (FCFA) <span class="text-danger">*</span>'
+            : 'Prix unitaire (FCFA) <span class="text-danger">*</span>';
+        }
+        priceInput.placeholder = 'ex. 2500';
+
+        weightInput.required = false;
+        weightInput.placeholder = 'Optionnel (ex. 20 kg)';
+        if (weightLabel) {
+          weightLabel.innerHTML = 'Poids total pesé (kg) <span class="text-muted fw-normal">(Optionnel)</span>';
+        }
+
+        if (qtyPaidWrapper) {
+          qtyPaidWrapper.style.display = (saleType === 'giblets') ? 'none' : '';
+        }
+      }
+
       updateTotal('init');
     };
-    saleTypeSelect.addEventListener('change', updateSaleTypeUI);
-    updateSaleTypeUI();
+
+    saleTypeSelect.addEventListener('change', () => updateSaleUI('sale_type'));
+    if (pricingModeSelect) {
+      pricingModeSelect.addEventListener('change', () => updateSaleUI('pricing_mode'));
+    }
+    updateSaleUI('init');
   }
 });
 </script>

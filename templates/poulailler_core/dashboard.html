@@ -59,9 +59,14 @@
     </form>
     {% endif %}
 
-    <a class="btn-app-secondary" href="{% url 'daily-entry' %}">
+    <a class="btn-app-secondary" href="{% url 'daily-entry' %}?batch={{ batch.pk }}">
       <i class="bi bi-calendar2-plus"></i>
       <span>Journal du jour</span>
+    </a>
+
+    <a class="btn-app-secondary" href="{% url 'batch-finances' batch.pk %}" title="Trésorerie, caisse et prêteurs de ce lot">
+      <i class="bi bi-safe2 text-success"></i>
+      <span>Finances du lot</span>
     </a>
 
     {% if user.is_staff %}
@@ -389,10 +394,10 @@
           <span>Disponibilités des aliments</span>
         </h2>
         <div class="d-flex gap-2">
-          <a class="btn-app-secondary py-1 px-2 small" href="{% url 'feed-stock' %}">
+          <a class="btn-app-secondary py-1 px-2 small" href="{% url 'feed-stock' %}?batch={{ batch.pk }}">
             <i class="bi bi-boxes"></i> Stocks
           </a>
-          <a class="btn-app-primary py-1 px-2 small" href="{% url 'feed-purchase' %}">
+          <a class="btn-app-primary py-1 px-2 small" href="{% url 'feed-purchase' %}?batch={{ batch.pk }}">
             <i class="bi bi-plus-lg"></i> Réceptionner
           </a>
         </div>
@@ -423,7 +428,7 @@
           <i class="bi bi-clock-history"></i>
           <span>Derniers décès enregistrés</span>
         </h2>
-        <a class="small text-muted fw-semibold" href="{% url 'daily-entry' %}">
+        <a class="small text-muted fw-semibold" href="{% url 'daily-entry' %}?batch={{ batch.pk }}">
           + Saisie rapide
         </a>
       </div>

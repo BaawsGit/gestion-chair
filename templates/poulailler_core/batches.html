@@ -76,6 +76,14 @@
           </td>
           <td class="text-end">
             <div class="d-inline-flex gap-2">
+              <a class="btn-app-secondary py-1 px-2 small d-inline-flex align-items-center" href="{% url 'daily-entry' %}?batch={{ batch.pk }}" title="Ouvrir le journal quotidien de ce lot">
+                <i class="bi bi-calendar2-plus"></i>
+                <span class="d-none d-md-inline ms-1">Journal</span>
+              </a>
+              <a class="btn-app-secondary py-1 px-2 small d-inline-flex align-items-center" href="{% url 'batch-finances' batch.pk %}" title="Ouvrir la trésorerie et les prêteurs de ce lot">
+                <i class="bi bi-safe2 text-success"></i>
+                <span class="d-none d-md-inline ms-1">Finances</span>
+              </a>
               {% if user.is_staff %}
               <a class="btn-app-secondary py-1 px-2 small d-inline-flex align-items-center" href="{% url 'batch-edit' batch.pk %}" title="Modifier les paramètres du lot">
                 <i class="bi bi-pencil"></i>

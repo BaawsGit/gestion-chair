@@ -7,4 +7,6 @@ staticfiles/
 *.sqlite3
 *.sqlite3*
 .vercel/
+sauvegarde_*.json
+
 

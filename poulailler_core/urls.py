@@ -11,6 +11,7 @@ urlpatterns = [
     path("lots/<int:pk>/modifier/", views.batch_edit, name="batch-edit"),
     path("lots/<int:pk>/cloturer/", views.close_batch, name="batch-close"),
     path("lots/<int:pk>/bilan/", views.batch_report, name="batch-report"),
+    path("lots/<int:pk>/finances/", views.finance_dashboard, name="batch-finances"),
     path("soins/", views.treatment_list, name="treatment-list"),
     path("soins/ajouter/", views.treatment_create, name="treatment-create"),
     path("soins/<int:pk>/valider/", views.complete_treatment, name="treatment-complete"),
@@ -48,4 +49,7 @@ urlpatterns = [
     path("provende/preparations/<int:pk>/", views.feed_preparation_detail, name="feed-preparation-detail"),
     path("provende/preparations/<int:pk>/modifier/", views.feed_preparation_edit, name="feed-preparation-edit"),
     path("provende/preparations/<int:pk>/supprimer/", views.feed_preparation_delete, name="feed-preparation-delete"),
+    path("sauvegarde/", views.data_sync_view, name="data-sync"),
+    path("sauvegarde/exporter/", views.data_export_download, name="data-export"),
+    path("sauvegarde/importer/", views.data_import_upload, name="data-import"),
 ]

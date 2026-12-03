@@ -106,8 +106,8 @@ class TreatmentLogAdmin(admin.ModelAdmin):
 
 @admin.register(Sale)
 class SaleAdmin(admin.ModelAdmin):
-    list_display = ("date", "batch", "sale_type", "quantity_sold", "total_weight_kg", "total_amount", "customer_name", "payment_status")
-    list_filter = ("sale_type", "payment_status", "date")
+    list_display = ("date", "batch", "sale_type", "pricing_mode", "quantity_sold", "total_weight_kg", "total_amount", "customer_name", "payment_status")
+    list_filter = ("sale_type", "pricing_mode", "payment_status", "date")
     search_fields = ("batch__name", "customer_name")
     date_hierarchy = "date"
 

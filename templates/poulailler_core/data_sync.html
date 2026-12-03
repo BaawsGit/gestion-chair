@@ -1,0 +1,105 @@
+{% extends 'base.html' %}
+{% block title %}Sauvegarde & Synchronisation · Gestion Chair{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-header-info">
+    <div class="d-flex align-items-center gap-2">
+      <span class="page-tag"><i class="bi bi-cloud-arrow-up-fill text-success"></i> ADMINISTRATION & DONNÉES</span>
+    </div>
+    <h1 class="page-title">Sauvegarde & Synchronisation des Données</h1>
+    <p class="page-subtitle">
+      Exportez toutes vos données (lots, ventes, dépenses, prêteurs, stocks, provende, journal) en 1 clic et importez-les sur la version en ligne (ou inversement) sans exposer vos chiffres sur GitHub.
+    </p>
+  </div>
+  <div class="page-header-actions">
+    <a class="btn-app-secondary" href="{% url 'dashboard' %}">
+      <i class="bi bi-arrow-left"></i>
+      <span>Tableau de bord</span>
+    </a>
+  </div>
+</div>
+
+<!-- Current DB Snapshot -->
+<div class="app-card mb-4">
+  <div class="card-header-clean">
+    <h2 class="card-title-clean">
+      <i class="bi bi-database-check"></i>
+      <span>Contenu actuel de cette base de données</span>
+    </h2>
+  </div>
+  <div class="row g-3">
+    {% for item in data_counts %}
+    <div class="col-6 col-md-4 col-lg-3">
+      <div class="p-3 rounded-3 bg-light border d-flex align-items-center justify-content-between">
+        <div>
+          <div class="small text-muted fw-semibold">{{ item.name }}</div>
+          <div class="fs-4 fw-bold text-dark">{{ item.count }}</div>
+        </div>
+        <i class="bi {{ item.icon }} fs-4 text-success opacity-75"></i>
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<div class="row g-4">
+  <!-- 1. Export Card -->
+  <div class="col-lg-6">
+    <div class="app-card h-100 d-flex flex-column justify-content-between">
+      <div>
+        <div class="card-header-clean">
+          <h2 class="card-title-clean">
+            <i class="bi bi-cloud-download-fill text-success"></i>
+            <span>1. Exporter les données (Télécharger .json)</span>
+          </h2>
+        </div>
+        <p class="text-muted small mb-4">
+          Télécharge un instantané complet de toutes vos données d'élevage au format <code>.json</code> (lots, ventes, paiements partiels, dépenses, prêteurs/caisse, stocks, consommations, mortalités, prophylaxie et provende). Vos mots de passe utilisateurs ne sont pas inclus.
+        </p>
+      </div>
+      <div>
+        <a href="{% url 'data-export' %}" class="btn-app-primary w-100 justify-content-center py-2">
+          <i class="bi bi-download"></i>
+          <span>Télécharger la sauvegarde complète (.json)</span>
+        </a>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. Import Card -->
+  <div class="col-lg-6">
+    <div class="app-card h-100 border-warning border-opacity-50">
+      <div class="card-header-clean">
+        <h2 class="card-title-clean">
+          <i class="bi bi-cloud-upload-fill text-primary"></i>
+          <span>2. Importer & Synchroniser (.json)</span>
+        </h2>
+      </div>
+      <p class="text-muted small mb-3">
+        Importez un fichier <code>.json</code> exporté depuis votre version locale (ou en ligne) pour rendre cette base de données <strong>strictement identique</strong>. L'opération est atomique et préserve vos comptes administrateur / invité.
+      </p>
+
+      <form method="post" action="{% url 'data-import' %}" enctype="multipart/form-data">
+        {% csrf_token %}
+        <div class="mb-3">
+          <label for="backup_file" class="form-label fw-semibold">Fichier de sauvegarde (.json) <span class="text-danger">*</span></label>
+          <input type="file" name="backup_file" id="backup_file" accept=".json,application/json" class="form-control" required>
+        </div>
+
+        <div class="form-check mb-3 p-3 rounded bg-light border">
+          <input class="form-check-input ms-0 me-2" type="checkbox" value="1" id="confirm_replace" name="confirm_replace" required>
+          <label class="form-check-label small fw-semibold text-dark" for="confirm_replace">
+            Je confirme vouloir remplacer les données d'élevage actuelles de cette base par celles du fichier sélectionné.
+          </label>
+        </div>
+
+        <button type="submit" class="btn-app-primary w-100 justify-content-center py-2">
+          <i class="bi bi-arrow-repeat"></i>
+          <span>Importer et synchroniser maintenant</span>
+        </button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

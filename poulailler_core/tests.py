@@ -12,6 +12,7 @@ from .models import (
     Batch,
     Expense,
     ExpenseCategory,
+    ExpenseFunding,
     FeedConsumption,
     FeedFormula,
     FeedFormulaItem,
@@ -1108,6 +1109,298 @@ class FeedFormulationAndPreparationTests(TestCase):
         self.assertEqual(resp_fin_after.context["summary"]["paid_sales_total"], Decimal("100000.00"))
         self.assertEqual(resp_fin_after.context["summary"]["pending_sales_total"], Decimal("0.00"))
         self.assertEqual(resp_fin_after.context["summary"]["cash_balance"], Decimal("100000.00"))
+
+    def test_daily_entry_can_target_older_batch_when_newer_batch_exists(self):
+        # Create a newer batch ("Lot Novembre 2026") while self.batch is older ("Lot Octobre 2026")
+        newer_batch = Batch.objects.create(
+            name="Lot Novembre 2026",
+            start_date=timezone.localdate(),
+            initial_quantity=300,
+            unit_cost_chick=Decimal("600.00"),
+        )
+        entry_date = timezone.localdate() - timedelta(days=2)
+
+        # 1. GET /journal/?batch=<older_batch.pk> loads the older batch, not the newer batch
+        resp_get = self.client.get(f"/journal/?batch={self.batch.pk}&date={entry_date.isoformat()}")
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertEqual(resp_get.context["batch"].pk, self.batch.pk)
+
+        # 2. POST daily entry targeting older batch
+        resp_post = self.client.post("/journal/", {
+            "batch": self.batch.pk,
+            "date": entry_date.isoformat(),
+            "mortality_count": 3,
+            "cause_suspected": Mortality.Cause.UNKNOWN,
+            "grower_kg": "25.00",
+        })
+        self.assertEqual(resp_post.status_code, 302)
+        self.assertIn(f"batch={self.batch.pk}", resp_post.url)
+
+        # Verify mortality and feed consumption were recorded on older batch (self.batch) and NOT on newer_batch
+        self.assertEqual(Mortality.objects.get(batch=self.batch, date=entry_date).count, 3)
+        self.assertFalse(Mortality.objects.filter(batch=newer_batch, date=entry_date).exists())
+        self.assertEqual(
+            FeedConsumption.objects.get(batch=self.batch, date=entry_date, feed_type=FeedType.GROWER).kg_consumed,
+            Decimal("25.00"),
+        )
+
+    def test_free_feed_stock_purchase_with_zero_unit_price(self):
+        # Record 3 bags of 50 kg received for free (unit_price = 0)
+        resp = self.client.post("/stocks/aliments/ajouter/", {
+            "batch": self.batch.pk,
+            "feed_type": FeedType.STARTER,
+            "purchase_date": timezone.localdate().isoformat(),
+            "purchase_mode": FeedInventory.PurchaseMode.BAGS,
+            "bags_purchased": 3,
+            "bag_weight_kg": "50.00",
+            "unit_price": "0",
+            "supplier": "Don / Bonus Fournisseur",
+            "notes": "3 sacs offerts gratuitement",
+        })
+        self.assertEqual(resp.status_code, 302)
+        inv = FeedInventory.objects.get(supplier="Don / Bonus Fournisseur")
+        self.assertEqual(inv.unit_price, Decimal("0.00"))
+        self.assertEqual(inv.total_cost, Decimal("0.00"))
+        self.assertEqual(inv.total_weight_kg, Decimal("150.00"))
+        self.assertIsNone(inv.expense)
+        self.assertEqual(FeedInventory.stock_summary()[FeedType.STARTER]["remaining_kg"], Decimal("150.00"))
+
+    def test_stocks_view_filters_by_batch_without_mixing_batches(self):
+        batch_oct = self.batch
+        batch_nov = Batch.objects.create(
+            name="Lot Novembre 2026 Stock",
+            start_date=timezone.localdate(),
+            initial_quantity=300,
+            unit_cost_chick=Decimal("600.00"),
+        )
+        # Purchase 100 kg starter for October batch and 250 kg starter for November batch
+        FeedInventory.objects.create(
+            batch=batch_oct,
+            feed_type=FeedType.STARTER,
+            purchase_date=batch_oct.start_date,
+            purchase_mode=FeedInventory.PurchaseMode.BAGS,
+            bags_purchased=2,
+            bag_weight_kg=Decimal("50.00"),
+            unit_price=Decimal("20000.00"),
+            supplier="Fournisseur Octobre",
+        )
+        FeedInventory.objects.create(
+            batch=batch_nov,
+            feed_type=FeedType.STARTER,
+            purchase_date=batch_nov.start_date,
+            purchase_mode=FeedInventory.PurchaseMode.BAGS,
+            bags_purchased=5,
+            bag_weight_kg=Decimal("50.00"),
+            unit_price=Decimal("20000.00"),
+            supplier="Fournisseur Novembre",
+        )
+
+        # 1. Filter stocks by October batch -> only 100 kg starter & Fournisseur Octobre
+        resp_oct = self.client.get(f"/stocks/?batch={batch_oct.pk}")
+        self.assertEqual(resp_oct.status_code, 200)
+        self.assertEqual(resp_oct.context["feed_stock"][FeedType.STARTER]["remaining_kg"], Decimal("100.00"))
+        self.assertContains(resp_oct, "Fournisseur Octobre")
+        self.assertNotContains(resp_oct, "Fournisseur Novembre")
+
+        # 2. Filter stocks by November batch -> only 250 kg starter & Fournisseur Novembre
+        resp_nov = self.client.get(f"/stocks/?batch={batch_nov.pk}")
+        self.assertEqual(resp_nov.status_code, 200)
+        self.assertEqual(resp_nov.context["feed_stock"][FeedType.STARTER]["remaining_kg"], Decimal("250.00"))
+        self.assertContains(resp_nov, "Fournisseur Novembre")
+        self.assertNotContains(resp_nov, "Fournisseur Octobre")
+
+    def test_chicken_sale_by_kilo_with_and_without_bird_count(self):
+        sale_date = timezone.localdate().isoformat()
+        initial_stock = self.batch.current_stock
+
+        # 1. Sell 20 kg of chicken at 2200 FCFA/kg with optional bird count = 10 birds -> total 44,000 FCFA
+        resp_kg_with_birds = self.client.post("/ventes/nouvelle/", {
+            "batch": self.batch.pk,
+            "sale_type": Sale.SaleType.CHICKEN,
+            "pricing_mode": Sale.PricingMode.KG,
+            "date": sale_date,
+            "total_weight_kg": "20",
+            "unit_price": "2200",
+            "quantity_sold": "10",
+            "customer_name": "Boucherie Kilo 10 Sujets",
+            "payment_status": Sale.PaymentStatus.PAID,
+        })
+        self.assertEqual(resp_kg_with_birds.status_code, 302)
+        sale1 = Sale.objects.get(batch=self.batch, customer_name="Boucherie Kilo 10 Sujets")
+        self.assertEqual(sale1.pricing_mode, Sale.PricingMode.KG)
+        self.assertEqual(sale1.total_weight_kg, Decimal("20.00"))
+        self.assertEqual(sale1.unit_price, Decimal("2200.00"))
+        self.assertEqual(sale1.total_amount, Decimal("44000.00"))
+        self.assertEqual(sale1.quantity_sold, 10)
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.current_stock, initial_stock - 10)
+
+        # 2. Sell 15.5 kg of chicken at 2000 FCFA/kg WITHOUT entering bird count (optional!) -> total 31,000 FCFA
+        resp_kg_no_birds = self.client.post("/ventes/nouvelle/", {
+            "batch": self.batch.pk,
+            "sale_type": Sale.SaleType.CHICKEN,
+            "pricing_mode": Sale.PricingMode.KG,
+            "date": sale_date,
+            "total_weight_kg": "15.5",
+            "unit_price": "2000",
+            "quantity_sold": "",
+            "customer_name": "Client Kilo Sans Sujets",
+            "payment_status": Sale.PaymentStatus.PARTIAL,
+            "amount_paid": "15000",
+        })
+        self.assertEqual(resp_kg_no_birds.status_code, 302)
+        sale2 = Sale.objects.get(batch=self.batch, customer_name="Client Kilo Sans Sujets")
+        self.assertEqual(sale2.pricing_mode, Sale.PricingMode.KG)
+        self.assertEqual(sale2.total_weight_kg, Decimal("15.50"))
+        self.assertEqual(sale2.total_amount, Decimal("31000.00"))
+        self.assertEqual(sale2.quantity_sold, 0)
+        self.assertEqual(sale2.payment_status, Sale.PaymentStatus.PARTIAL)
+        self.assertEqual(sale2.effective_amount_paid, Decimal("15000.00"))
+        self.assertEqual(sale2.remaining_amount_due, Decimal("16000.00"))
+        # Stock did not change further because bird count was omitted
+        self.batch.refresh_from_db()
+        self.assertEqual(self.batch.current_stock, initial_stock - 10)
+
+        # 3. Verify sales list displays FCFA/kg and bird count cleanly
+        resp_list = self.client.get("/ventes/")
+        self.assertEqual(resp_list.status_code, 200)
+        self.assertContains(resp_list, "Boucherie Kilo 10 Sujets")
+        self.assertContains(resp_list, "Client Kilo Sans Sujets")
+        self.assertContains(resp_list, "/kg")
+
+    def test_each_batch_has_its_own_isolated_finances(self):
+        batch_oct = self.batch
+        batch_nov = Batch.objects.create(
+            name="Lot Novembre Finances",
+            start_date=timezone.localdate(),
+            initial_quantity=200,
+            unit_cost_chick=Decimal("0.00"),
+        )
+        cat_divers, _ = ExpenseCategory.objects.get_or_create(name="Divers")
+
+        # Lot Octobre: 50,000 FCFA paid sale, 10,000 FCFA cash expense -> cash_balance = 40,000 FCFA, Lender "Paul" loaned 30,000 FCFA
+        Sale.objects.create(
+            batch=batch_oct,
+            date=timezone.localdate(),
+            quantity_sold=20,
+            unit_price=Decimal("2500.00"),
+            payment_status=Sale.PaymentStatus.PAID,
+        )
+        exp_oct_cash = Expense.objects.create(
+            batch=batch_oct, category=cat_divers, date=timezone.localdate(),
+            designation="Dépense caisse Octobre", amount=Decimal("10000.00"),
+        )
+        ExpenseFunding.objects.create(
+            expense=exp_oct_cash, source_type=ExpenseFunding.SourceType.CASH, amount=Decimal("10000.00")
+        )
+        exp_oct_loan = Expense.objects.create(
+            batch=batch_oct, category=cat_divers, date=timezone.localdate(),
+            designation="Prêt Octobre Paul", amount=Decimal("30000.00"),
+        )
+        ExpenseFunding.objects.create(
+            expense=exp_oct_loan, source_type=ExpenseFunding.SourceType.LOAN, lender_name="Paul", amount=Decimal("30000.00")
+        )
+
+        # Lot Novembre: 100,000 FCFA paid sale, 5,000 FCFA cash expense -> cash_balance = 95,000 FCFA, Lender "Marie" loaned 80,000 FCFA
+        Sale.objects.create(
+            batch=batch_nov,
+            date=timezone.localdate(),
+            quantity_sold=40,
+            unit_price=Decimal("2500.00"),
+            payment_status=Sale.PaymentStatus.PAID,
+        )
+        exp_nov_cash = Expense.objects.create(
+            batch=batch_nov, category=cat_divers, date=timezone.localdate(),
+            designation="Dépense caisse Novembre", amount=Decimal("5000.00"),
+        )
+        ExpenseFunding.objects.create(
+            expense=exp_nov_cash, source_type=ExpenseFunding.SourceType.CASH, amount=Decimal("5000.00")
+        )
+        exp_nov_loan = Expense.objects.create(
+            batch=batch_nov, category=cat_divers, date=timezone.localdate(),
+            designation="Prêt Novembre Marie", amount=Decimal("80000.00"),
+        )
+        ExpenseFunding.objects.create(
+            expense=exp_nov_loan, source_type=ExpenseFunding.SourceType.LOAN, lender_name="Marie", amount=Decimal("80000.00")
+        )
+
+        # 1. Check Lot Octobre dedicated finances page (/lots/<pk>/finances/)
+        resp_oct = self.client.get(f"/lots/{batch_oct.pk}/finances/")
+        self.assertEqual(resp_oct.status_code, 200)
+        self.assertEqual(resp_oct.context["summary"]["cash_balance"], Decimal("40000.00"))
+        self.assertEqual(resp_oct.context["summary"]["total_remaining_debt"], Decimal("30000.00"))
+        self.assertEqual([l["name"] for l in resp_oct.context["summary"]["lenders_breakdown"]], ["Paul"])
+        self.assertContains(resp_oct, "Dépense caisse Octobre")
+        self.assertNotContains(resp_oct, "Dépense caisse Novembre")
+
+        # 2. Check Lot Novembre dedicated finances page (/lots/<pk>/finances/)
+        resp_nov = self.client.get(f"/lots/{batch_nov.pk}/finances/")
+        self.assertEqual(resp_nov.status_code, 200)
+        self.assertEqual(resp_nov.context["summary"]["cash_balance"], Decimal("95000.00"))
+        self.assertEqual(resp_nov.context["summary"]["total_remaining_debt"], Decimal("80000.00"))
+        self.assertEqual([l["name"] for l in resp_nov.context["summary"]["lenders_breakdown"]], ["Marie"])
+        self.assertContains(resp_nov, "Dépense caisse Novembre")
+        self.assertNotContains(resp_nov, "Dépense caisse Octobre")
+
+        # 3. Check global cumulative view (?batch=all)
+        resp_all = self.client.get("/finances/?batch=all")
+        self.assertEqual(resp_all.status_code, 200)
+        self.assertEqual(resp_all.context["summary"]["cash_balance"], Decimal("135000.00"))
+        self.assertEqual(resp_all.context["summary"]["total_remaining_debt"], Decimal("110000.00"))
+
+    def test_backup_export_and_import_full_roundtrip(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        cat, _ = ExpenseCategory.objects.get_or_create(name="Divers")
+        exp = Expense.objects.create(
+            batch=self.batch, category=cat, date=timezone.localdate(),
+            designation="Dépense à sauvegarder", amount=Decimal("12500.00"),
+        )
+        ExpenseFunding.objects.create(
+            expense=exp, source_type=ExpenseFunding.SourceType.LOAN,
+            lender_name="Prêteur Test", amount=Decimal("12500.00"),
+        )
+        Sale.objects.create(
+            batch=self.batch, sale_type=Sale.SaleType.CHICKEN,
+            pricing_mode=Sale.PricingMode.KG, date=timezone.localdate(),
+            quantity_sold=5, total_weight_kg=Decimal("10.00"),
+            unit_price=Decimal("2000.00"), customer_name="Client Sauvegarde",
+            payment_status=Sale.PaymentStatus.PAID,
+        )
+
+        # 1. Export JSON via endpoint
+        resp_export = self.client.get("/sauvegarde/exporter/")
+        self.assertEqual(resp_export.status_code, 200)
+        raw_json = resp_export.content
+
+        # 2. Mutate / wipe data to simulate an empty or outdated remote DB
+        Sale.objects.all().delete()
+        ExpenseFunding.objects.all().delete()
+        Expense.objects.all().delete()
+        self.assertEqual(Sale.objects.count(), 0)
+        self.assertEqual(Expense.objects.count(), 0)
+
+        # 3. Import JSON via endpoint
+        uploaded = SimpleUploadedFile("sauvegarde_test.json", raw_json, content_type="application/json")
+        resp_import = self.client.post("/sauvegarde/importer/", {
+            "backup_file": uploaded,
+            "confirm_replace": "1",
+        }, follow=True)
+        self.assertEqual(resp_import.status_code, 200)
+        self.assertContains(resp_import, "Synchronisation réussie")
+
+        # 4. Verify exact data restored without duplicates
+        self.assertEqual(Sale.objects.filter(customer_name="Client Sauvegarde").count(), 1)
+        restored_sale = Sale.objects.get(customer_name="Client Sauvegarde")
+        self.assertEqual(restored_sale.total_amount, Decimal("20000.00"))
+        self.assertEqual(Expense.objects.filter(designation="Dépense à sauvegarder").count(), 1)
+        self.assertEqual(ExpenseFunding.objects.filter(lender_name="Prêteur Test").count(), 1)
+
+
+
+
+
+
 
 
 

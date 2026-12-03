@@ -226,7 +226,12 @@
             {% endif %}
           </td>
           <td class="fw-bold {% if sale.sale_type == 'chicken' %}text-success{% else %}text-dark{% endif %}">
-            {% if sale.sale_type == 'giblets' %}
+            {% if sale.pricing_mode == 'kg' %}
+              {{ sale.total_weight_kg|floatformat:1 }} kg
+              {% if sale.sale_type == 'chicken' and sale.quantity_sold > 0 %}
+                <div class="small fw-normal text-muted">{{ sale.quantity_sold }} sujet{{ sale.quantity_sold|pluralize }}</div>
+              {% endif %}
+            {% elif sale.sale_type == 'giblets' %}
               {% if sale.total_weight_kg and sale.quantity_sold == 1 %}
                 {{ sale.total_weight_kg|floatformat:1 }} kg
               {% else %}
@@ -252,7 +257,7 @@
             {% endif %}
           </td>
           <td>
-            {{ sale.unit_price|floatformat:0 }} FCFA{% if sale.sale_type == 'giblets' and sale.total_weight_kg and sale.quantity_sold == 1 %}<small class="text-muted">/kg</small>{% endif %}
+            {{ sale.unit_price|floatformat:0 }} FCFA{% if sale.pricing_mode == 'kg' or sale.sale_type == 'giblets' and sale.total_weight_kg and sale.quantity_sold == 1 %}<small class="text-muted">/kg</small>{% endif %}
           </td>
           <td class="text-end fw-bold fs-6 text-dark text-nowrap">
             {{ sale.total_amount|floatformat:0 }} <small class="text-muted fw-normal">FCFA</small>
@@ -271,11 +276,11 @@
               </span>
             {% elif sale.effective_amount_paid > 0 %}
               <span class="app-badge badge-warning-soft" title="Payé : {{ sale.effective_amount_paid|floatformat:0 }} FCFA | Reste : {{ sale.remaining_amount_due|floatformat:0 }} FCFA">
-                <i class="bi bi-pie-chart-fill"></i> Partiel ({{ sale.effective_quantity_paid }}/{{ sale.quantity_sold }})
+                <i class="bi bi-pie-chart-fill"></i> Partiel{% if sale.pricing_mode != 'kg' and sale.quantity_sold > 0 %} ({{ sale.effective_quantity_paid }}/{{ sale.quantity_sold }}){% endif %}
               </span>
             {% else %}
               <span class="app-badge badge-danger-soft">
-                <i class="bi bi-hourglass-split"></i> Crédit (0/{{ sale.quantity_sold }})
+                <i class="bi bi-hourglass-split"></i> Crédit{% if sale.pricing_mode != 'kg' and sale.quantity_sold > 0 %} (0/{{ sale.quantity_sold }}){% endif %}
               </span>
             {% endif %}
           </td>

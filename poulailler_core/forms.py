@@ -279,6 +279,9 @@ class FeedInventoryForm(StyledModelForm):
         self.fields["bags_purchased"].required = False
         self.fields["bag_weight_kg"].required = False
         self.fields["quantity_kg"].required = False
+        self.fields["unit_price"].required = False
+        self.fields["unit_price"].widget.attrs["min"] = "0"
+        self.fields["unit_price"].widget.attrs["step"] = "any"
 
         if not self.instance.pk:
             if not self.initial.get("purchase_date"):
@@ -292,8 +295,11 @@ class FeedInventoryForm(StyledModelForm):
         cleaned_data["purchase_mode"] = mode
         unit_price = cleaned_data.get("unit_price")
 
-        if not unit_price or unit_price <= 0:
-            self.add_error("unit_price", "Le prix unitaire doit être supérieur à zéro.")
+        if unit_price is None:
+            unit_price = Decimal("0.00")
+            cleaned_data["unit_price"] = unit_price
+        elif unit_price < 0:
+            self.add_error("unit_price", "Le prix unitaire ne peut pas être négatif (mettez 0 si les sacs sont gratuits).")
 
         if mode == FeedInventory.PurchaseMode.RETAIL:
             qty = cleaned_data.get("quantity_kg")
@@ -319,6 +325,7 @@ class SaleForm(StyledModelForm):
         fields = [
             "batch",
             "sale_type",
+            "pricing_mode",
             "date",
             "quantity_sold",
             "total_weight_kg",
@@ -333,8 +340,9 @@ class SaleForm(StyledModelForm):
         widgets = {
             "date": forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
             "sale_type": forms.Select(attrs={"id": "id_sale_type"}),
-            "quantity_sold": forms.NumberInput(attrs={"min": "1", "step": "1", "id": "id_quantity_sold"}),
-            "total_weight_kg": forms.NumberInput(attrs={"min": "0", "step": "0.01", "id": "id_total_weight_kg", "placeholder": "ex. 1 ou 1.5"}),
+            "pricing_mode": forms.Select(attrs={"id": "id_pricing_mode"}),
+            "quantity_sold": forms.NumberInput(attrs={"min": "0", "step": "1", "id": "id_quantity_sold", "placeholder": "ex. 10 ou 40"}),
+            "total_weight_kg": forms.NumberInput(attrs={"min": "0", "step": "any", "id": "id_total_weight_kg", "placeholder": "ex. 20 ou 1.5"}),
             "unit_price": forms.NumberInput(attrs={"min": "0", "step": "any", "id": "id_unit_price", "placeholder": "ex. 2000 ou 2500"}),
             "total_amount": forms.NumberInput(attrs={"min": "0", "step": "any", "id": "id_total_amount"}),
             "payment_status": forms.Select(attrs={"id": "id_payment_status"}),
@@ -343,6 +351,7 @@ class SaleForm(StyledModelForm):
         }
         labels = {
             "sale_type": "Type de vente / Produit",
+            "pricing_mode": "Méthode de vente",
             "quantity_sold": "Quantité commandée / vendue (nombre de poulets)",
             "total_weight_kg": "Poids vendu (kg)",
             "unit_price": "Prix unitaire / Prix du kg (FCFA)",
@@ -352,20 +361,23 @@ class SaleForm(StyledModelForm):
             "amount_paid": "Montant déjà encaissé en caisse (FCFA)",
         }
         help_texts = {
-            "sale_type": "Choisissez « Abats mélangés (gésiers, cœurs & foies) » pour vendre au kg ou par lot sans diminuer l'effectif vivant des poulets.",
-            "quantity_sold": "Nombre total de poulets livrés / commandés (ex: 40 sujets).",
-            "total_weight_kg": "Obligatoire pour une vente d'abats au kg (ex: 1 kg, 1.5 kg, 2 kg...). Optionnel pour les poulets.",
-            "unit_price": "Prix d'un poulet ou prix d'un kilogramme d'abats (modifiable librement selon le client).",
-            "total_amount": "Montant total de la vente (Quantité totale × Prix unitaire).",
-            "payment_status": "Choisissez « Paiement partiel / Avance » si seulement une partie de la commande (ex: 22 sujets sur 40) a été payée.",
-            "quantity_paid": "Ex: si le client prend 40 sujets mais n'en paie que 22 aujourd'hui, indiquez 22. L'argent des 22 sera comptabilisé en caisse et les 18 restants seront en attente.",
-            "amount_paid": "Calculé automatiquement (Nombre de sujets payés × Prix unitaire), ou saisissez directement la somme encaissée.",
+            "sale_type": "Choisissez « Poulets (sujets) » ou « Abats mélangés (gésiers, cœurs & foies) ».",
+            "pricing_mode": "Par unité (prix × nombre de poulets, poids optionnel) ou Au kilogramme (prix du kilo × nombre de kg, nombre de sujets optionnel).",
+            "quantity_sold": "Nombre de poulets vendus (obligatoire en vente à l'unité ; optionnel en vente au kilo pour ajuster le stock).",
+            "total_weight_kg": "Poids total vendu en kg (obligatoire en vente au kilo ; optionnel en vente à l'unité).",
+            "unit_price": "Prix d'un poulet (mode unité) ou prix d'un kilogramme (mode kilo).",
+            "total_amount": "Calculé automatiquement (Quantité × Prix unitaire ou Poids en kg × Prix du kilo).",
+            "payment_status": "Choisissez « Paiement partiel / Avance » si seulement une partie de la commande a été payée.",
+            "quantity_paid": "Ex: si le client prend 40 sujets mais n'en paie que 22 aujourd'hui, indiquez 22.",
+            "amount_paid": "Montant réellement encaissé en caisse aujourd'hui.",
         }
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["sale_type"].required = False
         self.fields["sale_type"].initial = Sale.SaleType.CHICKEN
+        self.fields["pricing_mode"].required = False
+        self.fields["pricing_mode"].initial = Sale.PricingMode.UNIT
         self.fields["quantity_sold"].required = False
         self.fields["quantity_paid"].required = False
         self.fields["amount_paid"].required = False
@@ -381,13 +393,18 @@ class SaleForm(StyledModelForm):
                 active_batch = Batch.objects.filter(status=Batch.Status.ACTIVE).first()
                 if active_batch:
                     self.fields["batch"].initial = active_batch
+            if self.initial.get("sale_type") == Sale.SaleType.GIBLETS and not self.initial.get("pricing_mode"):
+                self.fields["pricing_mode"].initial = Sale.PricingMode.KG
             if "quantity_sold" in self.fields and not self.initial.get("quantity_sold"):
-                self.fields["quantity_sold"].initial = 1
+                self.fields["quantity_sold"].initial = ""
+        elif self.instance.pricing_mode == Sale.PricingMode.KG and self.instance.quantity_sold == 0:
+            self.initial["quantity_sold"] = ""
 
     def clean(self):
         cleaned_data = super().clean()
         sale_type = cleaned_data.get("sale_type") or Sale.SaleType.CHICKEN
         cleaned_data["sale_type"] = sale_type
+        raw_pricing_mode = cleaned_data.get("pricing_mode")
         quantity = cleaned_data.get("quantity_sold")
         total_weight_kg = cleaned_data.get("total_weight_kg")
         batch = cleaned_data.get("batch")
@@ -397,11 +414,22 @@ class SaleForm(StyledModelForm):
         quantity_paid = cleaned_data.get("quantity_paid")
         amount_paid = cleaned_data.get("amount_paid")
 
-        if sale_type == Sale.SaleType.CHICKEN:
-            if not quantity or quantity < 1:
-                self.add_error("quantity_sold", "Veuillez indiquer le nombre de poulets vendus.")
+        if raw_pricing_mode:
+            pricing_mode = raw_pricing_mode
+        elif sale_type == Sale.SaleType.GIBLETS and total_weight_kg and total_weight_kg > 0 and (not quantity or quantity == 1):
+            pricing_mode = Sale.PricingMode.KG
+        else:
+            pricing_mode = Sale.PricingMode.UNIT
+        cleaned_data["pricing_mode"] = pricing_mode
+
+        if pricing_mode == Sale.PricingMode.KG:
+            if not total_weight_kg or total_weight_kg <= 0:
+                self.add_error("total_weight_kg", "Veuillez indiquer le nombre de kilogrammes vendus (ex: 20 kg).")
                 return cleaned_data
-            if batch:
+            if not quantity or quantity < 0:
+                quantity = 0
+                cleaned_data["quantity_sold"] = 0
+            if sale_type == Sale.SaleType.CHICKEN and quantity > 0 and batch:
                 available = batch.current_stock
                 if (
                     self.instance.pk
@@ -412,15 +440,34 @@ class SaleForm(StyledModelForm):
                 if quantity > available:
                     self.add_error(
                         "quantity_sold",
-                        f"La quantité dépasse l'effectif disponible ({available}).",
+                        f"Le nombre de sujets ({quantity}) dépasse l'effectif disponible ({available}).",
                     )
         else:
-            if not quantity or quantity < 1:
-                quantity = 1
-                cleaned_data["quantity_sold"] = 1
+            # UNIT mode
+            if sale_type == Sale.SaleType.CHICKEN:
+                if not quantity or quantity < 1:
+                    self.add_error("quantity_sold", "Veuillez indiquer le nombre de poulets vendus.")
+                    return cleaned_data
+                if batch:
+                    available = batch.current_stock
+                    if (
+                        self.instance.pk
+                        and self.instance.batch_id == batch.pk
+                        and self.instance.sale_type == Sale.SaleType.CHICKEN
+                    ):
+                        available += self.instance.quantity_sold
+                    if quantity > available:
+                        self.add_error(
+                            "quantity_sold",
+                            f"La quantité dépasse l'effectif disponible ({available}).",
+                        )
+            else:
+                if not quantity or quantity < 1:
+                    quantity = 1
+                    cleaned_data["quantity_sold"] = 1
 
         if unit_price:
-            if sale_type == Sale.SaleType.GIBLETS and total_weight_kg and total_weight_kg > 0 and quantity == 1:
+            if pricing_mode == Sale.PricingMode.KG and total_weight_kg and total_weight_kg > 0:
                 multiplier = total_weight_kg
             else:
                 multiplier = Decimal(quantity or 1)
@@ -430,15 +477,16 @@ class SaleForm(StyledModelForm):
                 total_amount = calculated_total
                 cleaned_data["total_amount"] = calculated_total
             elif self.instance.pk:
+                mode_changed = pricing_mode != self.instance.pricing_mode
                 qty_changed = quantity != self.instance.quantity_sold
                 weight_changed = total_weight_kg != self.instance.total_weight_kg
                 price_changed = unit_price != self.instance.unit_price
                 total_unchanged = total_amount == self.instance.total_amount
-                if (qty_changed or weight_changed or price_changed) and total_unchanged:
+                if (mode_changed or qty_changed or weight_changed or price_changed) and total_unchanged:
                     total_amount = calculated_total
                     cleaned_data["total_amount"] = calculated_total
 
-        if quantity_paid is not None and quantity and quantity_paid > quantity:
+        if pricing_mode == Sale.PricingMode.UNIT and quantity_paid is not None and quantity and quantity_paid > quantity:
             self.add_error(
                 "quantity_paid",
                 f"Le nombre de sujets payés ({quantity_paid}) ne peut pas dépasser la quantité vendue ({quantity}).",
@@ -446,81 +494,125 @@ class SaleForm(StyledModelForm):
             return cleaned_data
 
         # Reconcile payment_status, quantity_paid, and amount_paid
-        if total_amount and unit_price and quantity:
-            status_explicitly_set_to_paid = (
-                self.instance.pk
-                and payment_status == Sale.PaymentStatus.PAID
-                and self.instance.payment_status != Sale.PaymentStatus.PAID
-                and quantity_paid == self.instance.quantity_paid
-            )
-            qty_paid_changed = (
-                not self.instance.pk and quantity_paid is not None
-            ) or (
-                self.instance.pk and quantity_paid != self.instance.quantity_paid
-            )
-            amt_paid_changed = (
-                not self.instance.pk and amount_paid is not None
-            ) or (
-                self.instance.pk and amount_paid != self.instance.amount_paid
-            )
+        if total_amount and unit_price:
+            if pricing_mode == Sale.PricingMode.KG:
+                status_explicitly_set_to_paid = (
+                    self.instance.pk
+                    and payment_status == Sale.PaymentStatus.PAID
+                    and self.instance.payment_status != Sale.PaymentStatus.PAID
+                    and amount_paid == self.instance.amount_paid
+                )
+                amt_paid_changed = (
+                    not self.instance.pk and amount_paid is not None
+                ) or (
+                    self.instance.pk and amount_paid != self.instance.amount_paid
+                )
 
-            if status_explicitly_set_to_paid:
-                cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
-                cleaned_data["quantity_paid"] = quantity
-                cleaned_data["amount_paid"] = total_amount
-            elif qty_paid_changed and quantity_paid is not None:
-                if quantity_paid >= quantity:
+                if status_explicitly_set_to_paid:
                     cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
-                    cleaned_data["quantity_paid"] = quantity
+                    cleaned_data["quantity_paid"] = quantity or 0
                     cleaned_data["amount_paid"] = total_amount
-                elif quantity_paid == 0:
-                    if amt_paid_changed and amount_paid and amount_paid > 0:
-                        cleaned_data["payment_status"] = (
-                            Sale.PaymentStatus.PAID if amount_paid >= total_amount else Sale.PaymentStatus.PARTIAL
-                        )
-                        cleaned_data["amount_paid"] = min(amount_paid, total_amount)
-                    else:
+                elif amt_paid_changed and amount_paid is not None:
+                    if amount_paid >= total_amount:
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
+                        cleaned_data["quantity_paid"] = quantity or 0
+                        cleaned_data["amount_paid"] = total_amount
+                    elif amount_paid <= Decimal("0.00"):
                         cleaned_data["payment_status"] = Sale.PaymentStatus.CREDIT
                         cleaned_data["quantity_paid"] = 0
                         cleaned_data["amount_paid"] = Decimal("0.00")
-                else:
-                    # 0 < quantity_paid < quantity (e.g. 22 paid out of 40!)
-                    cleaned_data["payment_status"] = Sale.PaymentStatus.PARTIAL
-                    cleaned_data["quantity_paid"] = quantity_paid
-                    if not amt_paid_changed or not amount_paid:
-                        cleaned_data["amount_paid"] = (unit_price * Decimal(quantity_paid)).quantize(Decimal("0.01"))
                     else:
-                        cleaned_data["amount_paid"] = min(amount_paid, total_amount)
-            elif amt_paid_changed and amount_paid is not None:
-                if amount_paid >= total_amount:
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PARTIAL
+                        cleaned_data["amount_paid"] = amount_paid
+                        cleaned_data["quantity_paid"] = 0
+                else:
+                    if payment_status == Sale.PaymentStatus.PAID:
+                        cleaned_data["quantity_paid"] = quantity or 0
+                        cleaned_data["amount_paid"] = total_amount
+                    elif payment_status == Sale.PaymentStatus.CREDIT:
+                        cleaned_data["quantity_paid"] = 0
+                        cleaned_data["amount_paid"] = Decimal("0.00")
+                    elif payment_status == Sale.PaymentStatus.PARTIAL:
+                        if amount_paid is not None and Decimal("0.00") < amount_paid < total_amount:
+                            cleaned_data["amount_paid"] = amount_paid
+                        else:
+                            cleaned_data["amount_paid"] = Decimal("0.00")
+                        cleaned_data["quantity_paid"] = 0
+            elif quantity:
+                status_explicitly_set_to_paid = (
+                    self.instance.pk
+                    and payment_status == Sale.PaymentStatus.PAID
+                    and self.instance.payment_status != Sale.PaymentStatus.PAID
+                    and quantity_paid == self.instance.quantity_paid
+                )
+                qty_paid_changed = (
+                    not self.instance.pk and quantity_paid is not None
+                ) or (
+                    self.instance.pk and quantity_paid != self.instance.quantity_paid
+                )
+                amt_paid_changed = (
+                    not self.instance.pk and amount_paid is not None
+                ) or (
+                    self.instance.pk and amount_paid != self.instance.amount_paid
+                )
+
+                if status_explicitly_set_to_paid:
                     cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
                     cleaned_data["quantity_paid"] = quantity
                     cleaned_data["amount_paid"] = total_amount
-                elif amount_paid <= Decimal("0.00"):
-                    cleaned_data["payment_status"] = Sale.PaymentStatus.CREDIT
-                    cleaned_data["quantity_paid"] = 0
-                    cleaned_data["amount_paid"] = Decimal("0.00")
-                else:
-                    cleaned_data["payment_status"] = Sale.PaymentStatus.PARTIAL
-                    cleaned_data["amount_paid"] = amount_paid
-                    if unit_price > 0:
-                        cleaned_data["quantity_paid"] = min(int(amount_paid // unit_price), quantity)
-            else:
-                # Neither quantity_paid nor amount_paid was specifically changed
-                if payment_status == Sale.PaymentStatus.PAID:
-                    cleaned_data["quantity_paid"] = quantity
-                    cleaned_data["amount_paid"] = total_amount
-                elif payment_status == Sale.PaymentStatus.CREDIT:
-                    cleaned_data["quantity_paid"] = 0
-                    cleaned_data["amount_paid"] = Decimal("0.00")
-                elif payment_status == Sale.PaymentStatus.PARTIAL:
-                    if quantity_paid is not None and 0 < quantity_paid < quantity:
-                        cleaned_data["amount_paid"] = (unit_price * Decimal(quantity_paid)).quantize(Decimal("0.01"))
-                    elif amount_paid is not None and Decimal("0.00") < amount_paid < total_amount:
-                        cleaned_data["amount_paid"] = amount_paid
+                elif qty_paid_changed and quantity_paid is not None:
+                    if quantity_paid >= quantity:
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
+                        cleaned_data["quantity_paid"] = quantity
+                        cleaned_data["amount_paid"] = total_amount
+                    elif quantity_paid == 0:
+                        if amt_paid_changed and amount_paid and amount_paid > 0:
+                            cleaned_data["payment_status"] = (
+                                Sale.PaymentStatus.PAID if amount_paid >= total_amount else Sale.PaymentStatus.PARTIAL
+                            )
+                            cleaned_data["amount_paid"] = min(amount_paid, total_amount)
+                        else:
+                            cleaned_data["payment_status"] = Sale.PaymentStatus.CREDIT
+                            cleaned_data["quantity_paid"] = 0
+                            cleaned_data["amount_paid"] = Decimal("0.00")
                     else:
+                        # 0 < quantity_paid < quantity (e.g. 22 paid out of 40!)
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PARTIAL
+                        cleaned_data["quantity_paid"] = quantity_paid
+                        if not amt_paid_changed or not amount_paid:
+                            cleaned_data["amount_paid"] = (unit_price * Decimal(quantity_paid)).quantize(Decimal("0.01"))
+                        else:
+                            cleaned_data["amount_paid"] = min(amount_paid, total_amount)
+                elif amt_paid_changed and amount_paid is not None:
+                    if amount_paid >= total_amount:
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PAID
+                        cleaned_data["quantity_paid"] = quantity
+                        cleaned_data["amount_paid"] = total_amount
+                    elif amount_paid <= Decimal("0.00"):
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.CREDIT
                         cleaned_data["quantity_paid"] = 0
                         cleaned_data["amount_paid"] = Decimal("0.00")
+                    else:
+                        cleaned_data["payment_status"] = Sale.PaymentStatus.PARTIAL
+                        cleaned_data["amount_paid"] = amount_paid
+                        if unit_price > 0:
+                            cleaned_data["quantity_paid"] = min(int(amount_paid // unit_price), quantity)
+                else:
+                    # Neither quantity_paid nor amount_paid was specifically changed
+                    if payment_status == Sale.PaymentStatus.PAID:
+                        cleaned_data["quantity_paid"] = quantity
+                        cleaned_data["amount_paid"] = total_amount
+                    elif payment_status == Sale.PaymentStatus.CREDIT:
+                        cleaned_data["quantity_paid"] = 0
+                        cleaned_data["amount_paid"] = Decimal("0.00")
+                    elif payment_status == Sale.PaymentStatus.PARTIAL:
+                        if quantity_paid is not None and 0 < quantity_paid < quantity:
+                            cleaned_data["amount_paid"] = (unit_price * Decimal(quantity_paid)).quantize(Decimal("0.01"))
+                        elif amount_paid is not None and Decimal("0.00") < amount_paid < total_amount:
+                            cleaned_data["amount_paid"] = amount_paid
+                        else:
+                            cleaned_data["quantity_paid"] = 0
+                            cleaned_data["amount_paid"] = Decimal("0.00")
 
         return cleaned_data
 

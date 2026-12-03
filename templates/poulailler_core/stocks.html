@@ -6,19 +6,24 @@
   <div class="page-header-info">
     <div class="d-flex align-items-center gap-2">
       <span class="page-tag"><i class="bi bi-box-seam text-success"></i> GESTION NUTRITIONNELLE</span>
+      {% if selected_batch_obj %}
+        <span class="app-badge badge-success-soft fw-bold">{{ selected_batch_obj.name }}</span>
+      {% elif selected_batch == 'all' %}
+        <span class="app-badge badge-neutral-soft fw-bold">Tous les lots</span>
+      {% endif %}
     </div>
     <h1 class="page-title">Stocks d'Aliments & Réceptions</h1>
     <p class="page-subtitle">
-      Surveillez les disponibilités en temps réel, prévenez les ruptures et suivez la consommation par lot.
+      Surveillez les disponibilités en temps réel, prévenez les ruptures et suivez la consommation par lot sans mélanger vos bandes.
     </p>
   </div>
   <div class="page-header-actions">
-    <a class="btn-app-secondary" href="{% url 'daily-entry' %}">
+    <a class="btn-app-secondary" href="{% url 'daily-entry' %}{% if selected_batch_obj %}?batch={{ selected_batch_obj.pk }}{% endif %}">
       <i class="bi bi-calendar2-plus"></i>
       <span>Historique distributions</span>
     </a>
     {% if user.is_staff %}
-    <a class="btn-app-primary" href="{% url 'feed-purchase' %}">
+    <a class="btn-app-primary" href="{% url 'feed-purchase' %}{% if selected_batch_obj %}?batch={{ selected_batch_obj.pk }}{% endif %}">
       <i class="bi bi-plus-circle-fill"></i>
       <span>Réceptionner un stock</span>
     </a>
@@ -26,12 +31,49 @@
   </div>
 </div>
 
+<!-- Filter Card by Batch -->
+<div class="app-card mb-4">
+  <form method="get" class="row g-2 align-items-end">
+    <div class="col-md-8">
+      <label class="form-label mb-1" for="filter-stock-batch">
+        <i class="bi bi-layers me-1 text-primary"></i> Filtrer les stocks, réceptions et distributions par lot
+      </label>
+      <select id="filter-stock-batch" name="batch" class="form-select form-select-sm fw-semibold" onchange="this.form.submit()">
+        {% for b in all_batches %}
+          <option value="{{ b.pk }}" {% if selected_batch == b.pk|stringformat:'s' %}selected{% endif %}>
+            {{ b.name }} ({{ b.get_status_display }} · démarré le {{ b.start_date|date:'d/m/Y' }})
+          </option>
+        {% endfor %}
+        <option value="all" {% if selected_batch == 'all' %}selected{% endif %}>Tous les lots (cumul global de la ferme)</option>
+        <option value="general" {% if selected_batch == 'general' %}selected{% endif %}>Stock général non affecté (sans lot)</option>
+      </select>
+    </div>
+    <div class="col-md-4 d-flex align-items-end gap-2">
+      <a href="{% url 'feed-stock' %}" class="btn-app-secondary btn-sm">
+        <i class="bi bi-arrow-counterclockwise"></i> Lot actif
+      </a>
+      <a href="{% url 'feed-stock' %}?batch=all" class="btn-app-secondary btn-sm">
+        <i class="bi bi-collection"></i> Voir tous les lots
+      </a>
+    </div>
+  </form>
+</div>
+
 <!-- Stock Availability 3 Cards -->
 <div class="app-card mb-4">
-  <div class="card-header-clean">
+  <div class="card-header-clean flex-wrap">
     <h2 class="card-title-clean">
       <i class="bi bi-boxes"></i>
-      <span>Disponibilités en stock</span>
+      <span>
+        Disponibilités en stock
+        {% if selected_batch_obj %}
+          · {{ selected_batch_obj.name }}
+        {% elif selected_batch == 'all' %}
+          · Cumul tous lots
+        {% else %}
+          · Stock général
+        {% endif %}
+      </span>
     </h2>
   </div>
 
@@ -50,13 +92,13 @@
             {{ stock.remaining_kg|floatformat:1 }} <span class="fs-5 text-muted fw-normal">kg</span>
           </div>
           <div class="text-muted small">
-            ≈ <strong>{{ stock.remaining_bags|floatformat:1 }}</strong> sac(s) en magasin
+            ≈ <strong>{{ stock.remaining_bags|floatformat:1 }}</strong> sac(s) restants
           </div>
         </div>
 
         <div class="pt-3 mt-3 border-top d-flex justify-content-between align-items-center small text-muted">
-          <span>Seuil alerte : 50 kg</span>
-          <i class="bi bi-shield-check text-success"></i>
+          <span>Reçu : <strong>{{ stock.purchased_kg|default:0|floatformat:1 }} kg</strong></span>
+          <span>Distribué : <strong>{{ stock.used_kg|default:0|floatformat:1 }} kg</strong></span>
         </div>
       </div>
     </div>

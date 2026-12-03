@@ -7,7 +7,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.db.models import Sum
-from django.http import HttpResponseForbidden
+from django.http import HttpResponse, HttpResponseForbidden
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 
@@ -113,14 +113,21 @@ def dashboard(request):
         "expense_labels": [row["category__name"] for row in expense_rows],
         "expense_values": [float(row["total"]) for row in expense_rows],
         "expenses_total": sum((row["total"] for row in expense_rows), Decimal("0.00")),
-        "feed_stock": FeedInventory.stock_summary(),
+        "feed_stock": FeedInventory.stock_summary(batch=batch),
     }
     return render(request, "poulailler_core/dashboard.html", context)
 
 
 @login_required
 def daily_entry(request):
-    batch = Batch.objects.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first()
+    all_batches = Batch.objects.order_by("-start_date", "-pk")
+    batch_id = request.POST.get("batch") or request.GET.get("batch")
+    batch = None
+    if batch_id:
+        batch = all_batches.filter(pk=batch_id).first()
+    if batch is None:
+        batch = all_batches.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first() or all_batches.first()
+
     if batch is None:
         if request.user.is_staff or request.user.is_superuser:
             messages.warning(request, "Créez d'abord un lot actif.")
@@ -157,7 +164,7 @@ def daily_entry(request):
             data = form.cleaned_data
             entry_date = data["date"]
 
-            stock_summary = FeedInventory.stock_summary()
+            stock_summary = FeedInventory.stock_summary(batch=batch)
             stock_warnings = []
 
             prior_consumptions_map = {
@@ -259,10 +266,10 @@ def daily_entry(request):
                 messages.warning(request, f"⚠️ {warn_msg}")
 
             if is_editing:
-                messages.success(request, f"La saisie du {entry_date.strftime('%d/%m/%Y')} a été modifiée avec succès.")
+                messages.success(request, f"La saisie du {entry_date.strftime('%d/%m/%Y')} ({batch.name}) a été modifiée avec succès.")
             else:
-                messages.success(request, f"La saisie du {entry_date.strftime('%d/%m/%Y')} a été enregistrée avec succès.")
-            return redirect(f"/journal/?date={entry_date.isoformat()}")
+                messages.success(request, f"La saisie du {entry_date.strftime('%d/%m/%Y')} ({batch.name}) a été enregistrée avec succès.")
+            return redirect(f"/journal/?batch={batch.pk}&date={entry_date.isoformat()}")
     else:
         initial = {"date": target_date}
         if existing_mortality:
@@ -299,7 +306,7 @@ def daily_entry(request):
         form = DailyEventForm(initial=initial, batch=batch, target_date=target_date)
 
     # Build stock summary per feed type for UI
-    stock_summary = FeedInventory.stock_summary()
+    stock_summary = FeedInventory.stock_summary(batch=batch)
     feed_cards_data = []
     for ft, label in FeedType.choices:
         stock_item = stock_summary.get(ft, {"label": label, "remaining_kg": Decimal("0.00"), "remaining_bags": Decimal("0.00")})
@@ -347,6 +354,7 @@ def daily_entry(request):
     return render(request, "poulailler_core/daily_entry.html", {
         "form": form,
         "batch": batch,
+        "all_batches": all_batches,
         "target_date": target_date,
         "day_age": day_age,
         "is_editing": is_editing,
@@ -358,7 +366,12 @@ def daily_entry(request):
 @login_required
 @admin_required
 def daily_entry_delete(request, date_str):
-    batch = Batch.objects.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first()
+    batch_id = request.POST.get("batch") or request.GET.get("batch")
+    batch = None
+    if batch_id:
+        batch = Batch.objects.filter(pk=batch_id).first()
+    if not batch:
+        batch = Batch.objects.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first() or Batch.objects.order_by("-start_date").first()
     if not batch:
         return redirect("dashboard")
     try:
@@ -373,13 +386,13 @@ def daily_entry_delete(request, date_str):
             TreatmentLog.objects.filter(batch=batch, date_administered=target_date).update(
                 is_completed=False, date_administered=None
             )
-        messages.success(request, f"La saisie du {target_date.strftime('%d/%m/%Y')} a été supprimée.")
-        return redirect("daily-entry")
+        messages.success(request, f"La saisie du {target_date.strftime('%d/%m/%Y')} ({batch.name}) a été supprimée.")
+        return redirect(f"/journal/?batch={batch.pk}")
 
     return render(request, "poulailler_core/confirm_delete.html", {
-        "title": f"Supprimer la saisie du {target_date.strftime('%d/%m/%Y')}",
+        "title": f"Supprimer la saisie du {target_date.strftime('%d/%m/%Y')} ({batch.name})",
         "object_name": f"Données de mortalité, alimentation et soins du {target_date.strftime('%d/%m/%Y')} pour le lot {batch.name}",
-        "cancel_url": f"/journal/?date={date_str}",
+        "cancel_url": f"/journal/?batch={batch.pk}&date={date_str}",
     })
 
 
@@ -863,7 +876,13 @@ def expense_list(request):
 @login_required
 @admin_required
 def expense_create(request):
-    form = ExpenseForm(request.POST or None, request.FILES or None)
+    initial = {}
+    batch_param = request.GET.get("batch")
+    if batch_param and batch_param.isdigit():
+        target_b = Batch.objects.filter(pk=batch_param).first()
+        if target_b:
+            initial["batch"] = target_b
+    form = ExpenseForm(request.POST or None, request.FILES or None, initial=initial if initial else None)
     if request.method == "POST" and form.is_valid():
         expense = form.save()
         _save_expense_fundings_from_post(expense, request)
@@ -871,6 +890,11 @@ def expense_create(request):
             messages.success(request, f"Dépense enregistrée et stock d'aliment mis à jour ({expense.feed_inventory.get_feed_type_display()}).")
         else:
             messages.success(request, "Dépense enregistrée.")
+        next_url = request.POST.get("next") or request.GET.get("next")
+        if next_url == "finances":
+            if expense.batch_id:
+                return redirect("batch-finances", pk=expense.batch_id)
+            return redirect("finance-dashboard")
         return redirect("expense-list")
     return render(request, "poulailler_core/expense_form.html", {
         "form": form,
@@ -895,6 +919,8 @@ def expense_edit(request, pk):
             messages.success(request, "Dépense modifiée.")
         next_url = request.POST.get("next") or request.GET.get("next")
         if next_url == "finances":
+            if expense.batch_id:
+                return redirect("batch-finances", pk=expense.batch_id)
             return redirect("finance-dashboard")
         return redirect("expense-list")
 
@@ -937,25 +963,67 @@ def expense_delete(request, pk):
 @login_required
 def feed_stock_view(request):
     sync_all_feed_expenses()
-    summary = FeedInventory.stock_summary()
-    purchases = FeedInventory.objects.select_related("batch", "expense").order_by("-purchase_date", "-pk")[:25]
-    consumptions = FeedConsumption.objects.select_related("batch").order_by("-date", "-pk")[:25]
+    all_batches = Batch.objects.order_by("-start_date", "-pk")
+    batch_param = request.GET.get("batch")
+
+    selected_batch_obj = None
+    if batch_param == "all":
+        summary = FeedInventory.stock_summary(batch=None)
+        purchases = FeedInventory.objects.select_related("batch", "expense").order_by("-purchase_date", "-pk")[:50]
+        consumptions = FeedConsumption.objects.select_related("batch").order_by("-date", "-pk")[:50]
+        selected_batch = "all"
+    elif batch_param == "general":
+        summary = FeedInventory.stock_summary(batch="general")
+        purchases = FeedInventory.objects.select_related("batch", "expense").filter(batch__isnull=True).order_by("-purchase_date", "-pk")[:50]
+        consumptions = FeedConsumption.objects.none()
+        selected_batch = "general"
+    else:
+        if batch_param:
+            selected_batch_obj = all_batches.filter(pk=batch_param).first()
+        if selected_batch_obj is None:
+            selected_batch_obj = all_batches.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first() or all_batches.first()
+
+        if selected_batch_obj:
+            summary = FeedInventory.stock_summary(batch=selected_batch_obj)
+            purchases = FeedInventory.objects.select_related("batch", "expense").filter(batch=selected_batch_obj).order_by("-purchase_date", "-pk")[:50]
+            consumptions = FeedConsumption.objects.select_related("batch").filter(batch=selected_batch_obj).order_by("-date", "-pk")[:50]
+            selected_batch = str(selected_batch_obj.pk)
+        else:
+            summary = FeedInventory.stock_summary(batch=None)
+            purchases = FeedInventory.objects.select_related("batch", "expense").order_by("-purchase_date", "-pk")[:50]
+            consumptions = FeedConsumption.objects.select_related("batch").order_by("-date", "-pk")[:50]
+            selected_batch = "all"
+
     return render(request, "poulailler_core/stocks.html", {
         "feed_stock": summary,
         "purchases": purchases,
         "consumptions": consumptions,
+        "all_batches": all_batches,
+        "selected_batch": selected_batch,
+        "selected_batch_obj": selected_batch_obj,
     })
 
 
 @login_required
 @admin_required
 def feed_purchase(request):
-    form = FeedInventoryForm(request.POST or None)
+    initial = {}
+    batch_param = request.GET.get("batch")
+    if batch_param and batch_param.isdigit():
+        target_b = Batch.objects.filter(pk=batch_param).first()
+        if target_b:
+            initial["batch"] = target_b
+    form = FeedInventoryForm(request.POST or None, initial=initial if initial else None)
     if request.method == "POST" and form.is_valid():
         inventory = form.save()
         sync_feed_inventory_expense(inventory)
         total_fcfa = inventory.total_cost
-        messages.success(request, f"Réception de stock enregistrée et dépense de {total_fcfa:,.0f} FCFA comptabilisée avec succès.")
+        if total_fcfa > 0:
+            messages.success(request, f"Réception de stock enregistrée et dépense de {total_fcfa:,.0f} FCFA comptabilisée avec succès.")
+        else:
+            messages.success(request, f"Réception de stock gratuit (0 FCFA · {inventory.total_weight_kg:,.1f} kg) enregistrée avec succès (aucune dépense facturée).")
+        if inventory.batch_id:
+            return redirect(f"/stocks/?batch={inventory.batch_id}")
         return redirect("feed-stock")
     return render(request, "poulailler_core/feed_purchase_form.html", {
         "form": form,
@@ -974,7 +1042,10 @@ def feed_purchase_edit(request, pk):
     if request.method == "POST" and form.is_valid():
         inventory = form.save()
         sync_feed_inventory_expense(inventory)
-        messages.success(request, f"Réception d'aliment et dépense associées mises à jour ({inventory.total_cost:,.0f} FCFA).")
+        if inventory.total_cost > 0:
+            messages.success(request, f"Réception d'aliment et dépense associées mises à jour ({inventory.total_cost:,.0f} FCFA).")
+        else:
+            messages.success(request, f"Réception d'aliment gratuit (0 FCFA · {inventory.total_weight_kg:,.1f} kg) mise à jour.")
         return redirect("feed-stock")
     return render(request, "poulailler_core/feed_purchase_form.html", {
         "form": form,
@@ -1043,7 +1114,7 @@ def sale_list(request):
             paid_count += 1
         if s_rem > Decimal("0.00"):
             pending_count += 1
-        if s.sale_type == Sale.SaleType.CHICKEN:
+        if s.sale_type == Sale.SaleType.CHICKEN and s.quantity_sold > 0:
             total_paid_birds += s.effective_quantity_paid
             total_unpaid_birds += s.quantity_unpaid
 
@@ -1093,6 +1164,11 @@ def sale_create(request):
     preset_type = request.GET.get("type")
     if preset_type in dict(Sale.SaleType.choices):
         initial["sale_type"] = preset_type
+        if preset_type == Sale.SaleType.GIBLETS:
+            initial["pricing_mode"] = Sale.PricingMode.KG
+    preset_mode = request.GET.get("mode")
+    if preset_mode in dict(Sale.PricingMode.choices):
+        initial["pricing_mode"] = preset_mode
     active_batch = Batch.objects.filter(status=Batch.Status.ACTIVE).first()
     if active_batch:
         initial["batch"] = active_batch
@@ -1652,13 +1728,13 @@ def feed_preparation_delete(request, pk):
 # ==============================================================================
 
 @login_required
-def finance_dashboard(request):
+def finance_dashboard(request, pk=None):
     """
-    Tableau de bord de la Trésorerie (Caisse) et des Prêteurs :
-    - Calcul du solde réel en caisse = Ventes encaissées (Payées) - Dépenses prises en caisse - Remboursements pris en caisse
-    - Suivi détaillé par prêteur (combien emprunté, combien remboursé, combien on doit encore à qui)
-    - Filtrage par lot, par prêteur et par origine des fonds (Caisse, En prêt, Remboursé, Non étiqueté)
-    - Étiquetage multi-prêteurs sur chaque dépense (ex: 500 000 F = 100 000 A + 200 000 B + 200 000 C)
+    Tableau de bord de la Trésorerie (Caisse) et des Prêteurs PAR LOT :
+    - Chaque lot possède sa propre trésorerie isolée (ventes encaissées du lot - dépenses caisse du lot - remboursements caisse du lot)
+    - Possibilité de consulter aussi les charges fixes ferme (sans lot) ou le cumul global (tous les lots)
+    - Suivi détaillé par prêteur pour ce lot (combien emprunté, remboursé, reste à devoir)
+    - Étiquetage multi-prêteurs sur chaque dépense
     """
     batches = Batch.objects.order_by("-start_date", "-pk")
     for b in batches:
@@ -1666,18 +1742,37 @@ def finance_dashboard(request):
             sync_batch_chick_expense(b)
     sync_all_feed_expenses()
 
-    batch_id = request.GET.get("batch")
+    batch_param = str(pk) if pk is not None else request.GET.get("batch")
     lender_filter = (request.GET.get("lender") or "").strip()
     source_filter = (request.GET.get("source") or "").strip()
 
-    summary = treasury_summary(batch_id=batch_id)
+    selected_batch_obj = None
+    if batch_param == "all":
+        effective_batch_id = None
+        selected_batch = "all"
+    elif batch_param == "general":
+        effective_batch_id = "general"
+        selected_batch = "general"
+    else:
+        if batch_param and batch_param.isdigit():
+            selected_batch_obj = batches.filter(pk=batch_param).first()
+        if selected_batch_obj is None:
+            selected_batch_obj = batches.filter(status=Batch.Status.ACTIVE).order_by("-start_date").first() or batches.first()
+
+        if selected_batch_obj:
+            effective_batch_id = selected_batch_obj.pk
+            selected_batch = str(selected_batch_obj.pk)
+        else:
+            effective_batch_id = None
+            selected_batch = "all"
+
+    summary = treasury_summary(batch_id=effective_batch_id)
 
     expenses_qs = Expense.objects.select_related("batch", "category").prefetch_related("fundings").order_by("-date", "-pk")
-    if batch_id:
-        if batch_id == "general":
-            expenses_qs = expenses_qs.filter(batch__isnull=True)
-        else:
-            expenses_qs = expenses_qs.filter(batch_id=batch_id)
+    if effective_batch_id == "general":
+        expenses_qs = expenses_qs.filter(batch__isnull=True)
+    elif effective_batch_id is not None:
+        expenses_qs = expenses_qs.filter(batch_id=effective_batch_id)
 
     if lender_filter:
         expenses_qs = expenses_qs.filter(fundings__lender_name__iexact=lender_filter).distinct()
@@ -1698,12 +1793,16 @@ def finance_dashboard(request):
                 selected_lender_summary = l_item
                 break
 
+    lot_lenders = [item["name"] for item in summary["lenders_breakdown"]]
+
     return render(request, "poulailler_core/finances.html", {
         "summary": summary,
         "expenses": expenses_qs,
         "batches": batches,
         "existing_lenders": _get_existing_lenders(),
-        "selected_batch": batch_id,
+        "lot_lenders": lot_lenders,
+        "selected_batch": selected_batch,
+        "selected_batch_obj": selected_batch_obj,
         "selected_lender": lender_filter,
         "selected_source": source_filter,
         "selected_lender_summary": selected_lender_summary,
@@ -1796,7 +1895,7 @@ def lender_repay_all(request):
     else:
         qs = qs.filter(lender_name__iexact=lender_name)
 
-    if batch_id:
+    if batch_id and batch_id != "all":
         if batch_id == "general":
             qs = qs.filter(expense__batch__isnull=True)
         else:
@@ -1823,5 +1922,68 @@ def lender_repay_all(request):
     )
     redirect_to = request.POST.get("next") or "/finances/"
     return redirect(redirect_to)
+
+
+# ==============================================================================
+# SAUVEGARDE & SYNCHRONISATION DES DONNÉES (LOCAL <-> EN LIGNE / VERCEL)
+# ==============================================================================
+
+@login_required
+@admin_required
+def data_sync_view(request):
+    from .backup import get_current_data_counts
+
+    return render(request, "poulailler_core/data_sync.html", {
+        "data_counts": get_current_data_counts(),
+    })
+
+
+@login_required
+@admin_required
+def data_export_download(request):
+    from .backup import export_farm_data_json
+
+    json_content = export_farm_data_json()
+    filename = f"sauvegarde_gestion_chair_{timezone.localdate().isoformat()}.json"
+    response = HttpResponse(json_content, content_type="application/json; charset=utf-8")
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+@login_required
+@admin_required
+def data_import_upload(request):
+    from .backup import import_farm_data_json
+
+    if request.method != "POST":
+        return redirect("data-sync")
+
+    uploaded_file = request.FILES.get("backup_file")
+    confirm = request.POST.get("confirm_replace") in ("1", "true", "True", "on")
+
+    if not confirm:
+        messages.warning(request, "Veuillez cocher la case de confirmation avant d'importer la sauvegarde.")
+        return redirect("data-sync")
+
+    if not uploaded_file:
+        messages.error(request, "Veuillez sélectionner un fichier de sauvegarde (.json).")
+        return redirect("data-sync")
+
+    try:
+        raw_bytes = uploaded_file.read()
+        raw_text = raw_bytes.decode("utf-8-sig")
+        counts = import_farm_data_json(raw_text)
+        messages.success(
+            request,
+            f"Synchronisation réussie ! Données restaurées : {counts.get('Batch', 0)} lot(s), "
+            f"{counts.get('Sale', 0)} vente(s), {counts.get('Expense', 0)} dépense(s), "
+            f"{counts.get('ExpenseFunding', 0)} étiquette(s) prêteur/caisse, "
+            f"{counts.get('FeedInventory', 0)} stock(s), {counts.get('FeedPreparation', 0)} préparation(s).",
+        )
+    except Exception as exc:
+        messages.error(request, f"Échec de l'importation : {exc}")
+
+    return redirect("data-sync")
+
 
 

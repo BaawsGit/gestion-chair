@@ -96,6 +96,10 @@
 
       <div class="nav-actions">
         {% if user.is_staff %}
+        <a class="topnav-link d-inline-flex {% if request.resolver_match.url_name == 'data-sync' %}active{% endif %}" href="{% url 'data-sync' %}" title="Exporter ou importer les données (Local / En ligne)">
+          <i class="bi bi-cloud-arrow-up"></i>
+          <span class="d-none d-md-inline">Synchro</span>
+        </a>
         <a class="topnav-link d-none d-lg-inline-flex" href="{% url 'admin:index' %}" title="Administration Django" target="_blank">
           <i class="bi bi-sliders"></i>
           <span>Admin</span>

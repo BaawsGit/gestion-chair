@@ -279,8 +279,9 @@ class FeedInventory(models.Model):
     )
     unit_price = models.DecimalField(
         "prix unitaire (sac ou kg)", max_digits=12, decimal_places=2,
-        validators=[MinValueValidator(Decimal("0.01"))],
-        help_text="Prix d'un sac (en mode sac) ou prix par kg (en mode détail)."
+        default=Decimal("0.00"),
+        validators=[MinValueValidator(Decimal("0.00"))],
+        help_text="Prix d'un sac (en mode sac) ou prix par kg (en mode détail). Mettre 0 si gratuit / offert."
     )
     supplier = models.CharField("fournisseur", max_length=120, blank=True)
     notes = models.TextField("notes", blank=True)
@@ -316,7 +317,7 @@ class FeedInventory(models.Model):
     class Meta:
         ordering = ["-purchase_date", "feed_type"]
         constraints = [
-            models.CheckConstraint(condition=Q(unit_price__gt=0), name="feed_unit_price_positive"),
+            models.CheckConstraint(condition=Q(unit_price__gte=0), name="feed_unit_price_nonnegative"),
         ]
         verbose_name = "entrée de stock d'aliment"
         verbose_name_plural = "stocks d'aliments"
@@ -327,10 +328,20 @@ class FeedInventory(models.Model):
         return f"{self.get_feed_type_display()} - {self.bags_purchased} sacs ({self.purchase_date})"
 
     @classmethod
-    def stock_summary(cls):
+    def stock_summary(cls, batch=None):
         summary = {}
         for feed_type, label in FeedType.choices:
             purchases = cls.objects.filter(feed_type=feed_type)
+            consumptions_qs = FeedConsumption.objects.filter(feed_type=feed_type)
+
+            if batch == "general":
+                purchases = purchases.filter(batch__isnull=True)
+                consumptions_qs = consumptions_qs.none()
+            elif batch is not None:
+                batch_pk = batch.pk if hasattr(batch, "pk") else batch
+                purchases = purchases.filter(batch_id=batch_pk)
+                consumptions_qs = consumptions_qs.filter(batch_id=batch_pk)
+
             purchased_kg = Decimal("0.00")
             total_bag_kg = Decimal("0.00")
             total_bags_count = Decimal("0.00")
@@ -343,7 +354,7 @@ class FeedInventory(models.Model):
 
             average_bag_weight = (total_bag_kg / total_bags_count) if total_bags_count > 0 else Decimal("50.00")
 
-            consumption = FeedConsumption.objects.filter(feed_type=feed_type).aggregate(
+            consumption = consumptions_qs.aggregate(
                 bags=Sum("bags_consumed"), kilograms=Sum("kg_consumed")
             )
             used_kg = consumption["kilograms"] or Decimal("0")
@@ -351,6 +362,8 @@ class FeedInventory(models.Model):
             remaining_kg = purchased_kg - used_kg
             summary[feed_type] = {
                 "label": label,
+                "purchased_kg": purchased_kg.quantize(Decimal("0.01")),
+                "used_kg": used_kg.quantize(Decimal("0.01")),
                 "remaining_kg": remaining_kg.quantize(Decimal("0.01")),
                 "remaining_bags": (remaining_kg / average_bag_weight).quantize(Decimal("0.01")) if average_bag_weight else Decimal("0.00"),
             }
@@ -448,6 +461,10 @@ class Sale(models.Model):
         GIBLETS = "giblets", "Abats mélangés (gésiers, cœurs & foies)"
         OTHER = "other", "Autre produit (fiente, divers...)"
 
+    class PricingMode(models.TextChoices):
+        UNIT = "unit", "Par unité (au sujet / au lot)"
+        KG = "kg", "Au kilogramme (par kg)"
+
     class PaymentStatus(models.TextChoices):
         PAID = "paid", "Payé (100% réglé)"
         PARTIAL = "partial", "Paiement partiel / Avance"
@@ -457,9 +474,12 @@ class Sale(models.Model):
     sale_type = models.CharField(
         "type de vente", max_length=16, choices=SaleType.choices, default=SaleType.CHICKEN
     )
+    pricing_mode = models.CharField(
+        "méthode de vente", max_length=10, choices=PricingMode.choices, default=PricingMode.UNIT
+    )
     date = models.DateField("date")
     quantity_sold = models.PositiveIntegerField(
-        "quantité vendue", default=1, validators=[MinValueValidator(1)]
+        "quantité vendue", default=0, validators=[MinValueValidator(0)]
     )
     total_weight_kg = models.DecimalField(
         "poids total (kg)", max_digits=10, decimal_places=2, null=True, blank=True,
@@ -491,7 +511,10 @@ class Sale(models.Model):
     class Meta:
         ordering = ["-date", "-pk"]
         constraints = [
-            models.CheckConstraint(condition=Q(quantity_sold__gt=0), name="sale_quantity_positive"),
+            models.CheckConstraint(
+                condition=Q(quantity_sold__gt=0) | Q(pricing_mode="kg", total_weight_kg__gt=0),
+                name="sale_quantity_or_weight_positive",
+            ),
             models.CheckConstraint(condition=Q(unit_price__gt=0), name="sale_unit_price_positive"),
             models.CheckConstraint(condition=Q(total_amount__isnull=True) | Q(total_amount__gt=0), name="sale_total_positive_or_empty"),
         ]
@@ -527,11 +550,41 @@ class Sale(models.Model):
 
     def save(self, *args, **kwargs):
         if self.total_amount is None:
-            self.total_amount = (self.unit_price * self.quantity_sold).quantize(Decimal("0.01"))
+            if self.pricing_mode == self.PricingMode.KG and self.total_weight_kg:
+                self.total_amount = (self.unit_price * self.total_weight_kg).quantize(Decimal("0.01"))
+            else:
+                self.total_amount = (self.unit_price * Decimal(self.quantity_sold or 0)).quantize(Decimal("0.01"))
 
         if self.payment_status == self.PaymentStatus.PAID:
             self.quantity_paid = self.quantity_sold
             self.amount_paid = self.total_amount
+        elif self.pricing_mode == self.PricingMode.KG:
+            if self.payment_status == self.PaymentStatus.PARTIAL:
+                if self.amount_paid is None:
+                    self.amount_paid = Decimal("0.00")
+                if self.amount_paid >= self.total_amount:
+                    self.amount_paid = self.total_amount
+                    self.quantity_paid = self.quantity_sold
+                    self.payment_status = self.PaymentStatus.PAID
+                elif self.amount_paid <= Decimal("0.00"):
+                    self.amount_paid = Decimal("0.00")
+                    self.quantity_paid = 0
+                    self.payment_status = self.PaymentStatus.CREDIT
+                elif self.quantity_paid is None:
+                    self.quantity_paid = 0
+            else:
+                if self.amount_paid is not None and self.amount_paid > Decimal("0.00"):
+                    if self.amount_paid >= self.total_amount:
+                        self.amount_paid = self.total_amount
+                        self.quantity_paid = self.quantity_sold
+                        self.payment_status = self.PaymentStatus.PAID
+                    else:
+                        self.payment_status = self.PaymentStatus.PARTIAL
+                        if self.quantity_paid is None:
+                            self.quantity_paid = 0
+                else:
+                    self.quantity_paid = 0
+                    self.amount_paid = Decimal("0.00")
         elif self.payment_status == self.PaymentStatus.PARTIAL:
             if self.quantity_paid is not None and self.amount_paid is None:
                 self.amount_paid = (self.unit_price * Decimal(self.quantity_paid)).quantize(Decimal("0.01"))
@@ -551,7 +604,7 @@ class Sale(models.Model):
                 self.quantity_paid = 0
                 self.payment_status = self.PaymentStatus.CREDIT
         else:
-            # CREDIT status
+            # CREDIT status (unit mode)
             if self.amount_paid is not None and self.amount_paid > Decimal("0.00"):
                 if self.amount_paid >= self.total_amount:
                     self.amount_paid = self.total_amount
@@ -576,6 +629,11 @@ class Sale(models.Model):
         super().save(*args, **kwargs)
 
     def __str__(self):
+        if self.pricing_mode == self.PricingMode.KG and self.total_weight_kg:
+            if self.sale_type == self.SaleType.CHICKEN:
+                birds_info = f" ({self.quantity_sold} poulet(s))" if self.quantity_sold else ""
+                return f"{self.batch} - {self.total_weight_kg} kg{birds_info} - {self.total_amount}"
+            return f"{self.batch} - {self.get_sale_type_display()} ({self.total_weight_kg} kg) - {self.total_amount}"
         if self.sale_type == self.SaleType.CHICKEN:
             return f"{self.batch} - {self.quantity_sold} poulet(s) - {self.total_amount}"
         return f"{self.batch} - {self.get_sale_type_display()} ({self.quantity_sold}) - {self.total_amount}"

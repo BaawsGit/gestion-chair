@@ -455,11 +455,13 @@
     function createFundingRow(data) {
       const row = document.createElement('div');
       row.className = 'row g-2 align-items-end bg-white p-2 rounded border funding-row';
+      const fid = (data && data.id) ? data.id : '';
       const src = (data && data.source_type) ? data.source_type : 'cash';
       const lender = (data && data.lender_name) ? data.lender_name : '';
       const amt = (data && data.amount !== undefined && data.amount !== '') ? data.amount : '';
 
       row.innerHTML = `
+        <input type="hidden" name="funding_id[]" value="${fid}">
         <div class="col-md-4">
           <label class="form-label small fw-semibold mb-1">Source de l'argent</label>
           <select name="funding_source[]" class="form-select form-select-sm funding-source-select">

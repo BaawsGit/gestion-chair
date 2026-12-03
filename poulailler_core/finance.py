@@ -247,8 +247,7 @@ def treasury_summary(batch_id=None):
             total_repaid += repaid
             total_remaining_debt += remaining
 
-            if f.repaid_from_cash:
-                cash_repayments_total += repaid
+            cash_repayments_total += f.cash_outflow
 
             lender_key = (f.lender_name or "Prêteur non spécifié").strip()
             entry = lenders_map.setdefault(lender_key, {

@@ -171,6 +171,10 @@ class ExpenseFunding(models.Model):
         "montant remboursé (FCFA)", max_digits=14, decimal_places=2,
         default=Decimal("0.00"), validators=[MinValueValidator(Decimal("0.00"))]
     )
+    amount_repaid_from_cash = models.DecimalField(
+        "montant remboursé depuis la caisse (FCFA)", max_digits=14, decimal_places=2,
+        default=Decimal("0.00"), validators=[MinValueValidator(Decimal("0.00"))]
+    )
     repaid_from_cash = models.BooleanField(
         "remboursé depuis la caisse", default=False,
         help_text="Si coché, ce remboursement est déduit du solde de la caisse."
@@ -208,6 +212,8 @@ class ExpenseFunding(models.Model):
     def cash_outflow(self):
         if self.source_type == self.SourceType.CASH:
             return self.amount
+        if self.amount_repaid_from_cash > Decimal("0.00"):
+            return min(self.amount_repaid_from_cash, self.effective_repaid)
         if self.repaid_from_cash:
             return self.effective_repaid
         return Decimal("0.00")

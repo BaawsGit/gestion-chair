@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% load l10n %}
 {% block title %}Finances{% if selected_batch_obj %} · {{ selected_batch_obj.name }}{% endif %} · Gestion Chair{% endblock %}
 
 {% block content %}
@@ -232,6 +233,11 @@
               <i class="bi bi-funnel"></i> Détails
             </a>
             {% if user.is_staff and lender.remaining > 0 %}
+            <button type="button" class="btn btn-sm btn-outline-success py-0 px-2 me-1"
+                    data-bs-toggle="collapse" data-bs-target="#lenderPayCollapse{{ forloop.counter }}"
+                    aria-expanded="false" title="Payer une partie ou choisir Caisse / Hors caisse pour {{ lender.name }}">
+              <i class="bi bi-cash-coin"></i> Payer une partie
+            </button>
             <form method="post" action="{% url 'lender-repay-all' %}" class="d-inline">
               {% csrf_token %}
               <input type="hidden" name="lender_name" value="{{ lender.name }}">
@@ -239,13 +245,49 @@
               <input type="hidden" name="from_cash" value="1">
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
               <button type="submit" class="btn btn-sm btn-success py-0 px-2"
-                      title="Solder tout ce qu'on doit à {{ lender.name }} en prélevant sur la caisse">
-                <i class="bi bi-check2-all"></i> Tout solder (Caisse)
+                      title="Solder 100 % de ce qu'on doit à {{ lender.name }} en prélevant sur la caisse">
+                <i class="bi bi-check2-all"></i> Tout solder
               </button>
             </form>
             {% endif %}
           </td>
         </tr>
+        {% if user.is_staff and lender.remaining > 0 %}
+        <tr class="collapse bg-light" id="lenderPayCollapse{{ forloop.counter }}">
+          <td colspan="7" class="p-3">
+            <form method="post" action="{% url 'lender-repay-all' %}" class="row g-2 align-items-end">
+              {% csrf_token %}
+              <input type="hidden" name="lender_name" value="{{ lender.name }}">
+              <input type="hidden" name="batch" value="{{ selected_batch|default:'' }}">
+              <input type="hidden" name="next" value="{{ request.get_full_path }}">
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">
+                  <i class="bi bi-cash-stack text-success me-1"></i> Montant à verser à <strong>{{ lender.name }}</strong> (FCFA)
+                </label>
+                <input type="number" name="amount_to_repay" step="any" min="1" max="{{ lender.remaining|unlocalize }}"
+                       value="{{ lender.remaining|unlocalize }}" class="form-control form-control-sm" required
+                       placeholder="Ex: 50000 (reste {{ lender.remaining|floatformat:0 }} F)">
+                <div class="form-text small">Reste dû : {{ lender.remaining|floatformat:0 }} FCFA (modifiable pour un remboursement partiel).</div>
+              </div>
+              <div class="col-md-4">
+                <label class="form-label small fw-bold mb-1">Origine du remboursement</label>
+                <select name="from_cash" class="form-select form-select-sm">
+                  <option value="1" selected>Pris dans la caisse (déduit du solde de trésorerie)</option>
+                  <option value="0">Hors caisse (argent personnel / externe)</option>
+                </select>
+              </div>
+              <div class="col-md-4 d-flex gap-2 justify-content-end">
+                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#lenderPayCollapse{{ forloop.counter }}">
+                  Annuler
+                </button>
+                <button type="submit" class="btn btn-sm btn-success fw-semibold">
+                  <i class="bi bi-check-lg me-1"></i> Enregistrer le remboursement
+                </button>
+              </div>
+            </form>
+          </td>
+        </tr>
+        {% endif %}
         {% endfor %}
       </tbody>
     </table>
@@ -410,26 +452,32 @@
                     </div>
 
                     {% if user.is_staff %}
-                    <div class="d-flex align-items-center gap-1">
+                    <div class="d-flex flex-wrap align-items-center gap-1">
                       {% if f.source_type == 'loan' %}
+                        <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2"
+                                data-bs-toggle="collapse" data-bs-target="#fundingPayCollapse{{ f.pk }}"
+                                aria-expanded="false" title="Payer une partie de cette part uniquement">
+                          <i class="bi bi-cash-coin"></i> Payer une partie
+                        </button>
                         <form method="post" action="{% url 'funding-repay' f.pk %}" class="d-inline">
                           {% csrf_token %}
                           <input type="hidden" name="action" value="repay">
                           <input type="hidden" name="from_cash" value="1">
                           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                          <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2" title="Rembourser ce prêteur en prenant l'argent dans la caisse">
-                            <i class="bi bi-check2"></i> Rembourser (Caisse)
+                          <button type="submit" class="btn btn-sm btn-outline-success py-0 px-2" title="Solder le reste ({{ f.remaining_to_repay|floatformat:0 }} F) en prélevant sur la caisse">
+                            <i class="bi bi-check2-all"></i> Solder ({{ f.remaining_to_repay|floatformat:0 }} F)
                           </button>
                         </form>
+                        {% if f.amount_repaid > 0 %}
                         <form method="post" action="{% url 'funding-repay' f.pk %}" class="d-inline">
                           {% csrf_token %}
-                          <input type="hidden" name="action" value="repay">
-                          <input type="hidden" name="from_cash" value="0">
+                          <input type="hidden" name="action" value="unrepay">
                           <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                          <button type="submit" class="btn btn-sm btn-outline-secondary py-0 px-2" title="Marquer comme remboursé sans toucher à la caisse">
-                            Hors caisse
+                          <button type="submit" class="btn btn-sm btn-link text-muted py-0 px-1 small text-decoration-none" title="Réinitialiser les remboursements de cette part">
+                            <i class="bi bi-arrow-counterclockwise"></i>
                           </button>
                         </form>
+                        {% endif %}
                       {% elif f.source_type == 'repaid' %}
                         <form method="post" action="{% url 'funding-repay' f.pk %}" class="d-inline">
                           {% csrf_token %}
@@ -443,6 +491,32 @@
                     </div>
                     {% endif %}
                   </div>
+                  {% if user.is_staff and f.source_type == 'loan' %}
+                  <div class="collapse" id="fundingPayCollapse{{ f.pk }}">
+                    <form method="post" action="{% url 'funding-repay' f.pk %}" class="p-2 rounded border bg-white row g-2 align-items-end">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="repay">
+                      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                      <div class="col-sm-4">
+                        <label class="form-label small fw-semibold mb-1">Montant payé à {{ f.lender_name|default:'ce prêteur' }} (FCFA)</label>
+                        <input type="number" name="amount_to_repay" step="any" min="1" max="{{ f.remaining_to_repay|unlocalize }}"
+                               value="{{ f.remaining_to_repay|unlocalize }}" class="form-control form-control-sm" required>
+                      </div>
+                      <div class="col-sm-5">
+                        <label class="form-label small fw-semibold mb-1">Provenance</label>
+                        <select name="from_cash" class="form-select form-select-sm">
+                          <option value="1" selected>Pris dans la caisse</option>
+                          <option value="0">Hors caisse</option>
+                        </select>
+                      </div>
+                      <div class="col-sm-3 text-end">
+                        <button type="submit" class="btn btn-sm btn-success w-100">
+                          <i class="bi bi-check-lg"></i> Valider
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+                  {% endif %}
                 {% endfor %}
               </div>
             {% else %}
@@ -454,22 +528,28 @@
             <!-- Collapsible Inline Quick-Tagging Form for this Expense -->
             {% if user.is_staff %}
             <div class="collapse mt-2" id="tagCollapse{{ expense.pk }}">
-              <form method="post" action="{% url 'expense-funding-update' expense.pk %}" class="p-3 rounded border bg-white shadow-sm quick-tag-form" data-expense-amount="{{ expense.amount|floatformat:0 }}">
+              <form method="post" action="{% url 'expense-funding-update' expense.pk %}" class="p-3 rounded border bg-white shadow-sm quick-tag-form" data-expense-amount="{{ expense.amount|unlocalize }}">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                <div class="d-flex align-items-center justify-content-between mb-2">
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
                   <span class="small fw-bold text-primary">
-                    <i class="bi bi-sliders me-1"></i> Répartition du financement ({{ expense.amount|floatformat:0 }} FCFA)
+                    <i class="bi bi-sliders me-1"></i> Répartir cette dépense ({{ expense.amount|floatformat:0 }} FCFA) entre 1 ou plusieurs prêteurs
                   </span>
-                  <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 add-inline-funding-btn">
-                    <i class="bi bi-plus-lg"></i> + Ajouter un prêteur
-                  </button>
+                  <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 split-half-btn" title="Séparer cette dépense en 2 parts égales (ex: Papi et Papa)">
+                      <i class="bi bi-layout-split"></i> 50/50 (2 prêteurs)
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 add-inline-funding-btn">
+                      <i class="bi bi-plus-lg"></i> + Ajouter un prêteur
+                    </button>
+                  </div>
                 </div>
 
                 <div class="inline-funding-rows d-flex flex-column gap-2">
                   {% if expense.fundings.all %}
                     {% for f in expense.fundings.all %}
                     <div class="row g-2 align-items-center inline-funding-row">
+                      <input type="hidden" name="funding_id[]" value="{{ f.pk }}">
                       <div class="col-sm-4">
                         <select name="funding_source[]" class="form-select form-select-sm">
                           <option value="cash" {% if f.source_type == 'cash' %}selected{% endif %}>Pris dans la caisse</option>
@@ -479,11 +559,11 @@
                       </div>
                       <div class="col-sm-4">
                         <input type="text" name="funding_lender[]" list="lendersAutocomplete" class="form-control form-control-sm"
-                               placeholder="Nom du prêteur (ex: A, B...)" value="{{ f.lender_name }}">
+                               placeholder="Nom du prêteur (ex: Papi, Papa...)" value="{{ f.lender_name }}">
                       </div>
                       <div class="col-sm-3">
                         <input type="number" name="funding_amount[]" step="any" min="0" class="form-control form-control-sm inline-amt-input"
-                               placeholder="Montant" value="{{ f.amount|floatformat:0 }}">
+                               placeholder="Montant" value="{{ f.amount|unlocalize }}">
                       </div>
                       <div class="col-sm-1 text-end">
                         <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 remove-inline-row-btn" title="Supprimer cette ligne">
@@ -494,6 +574,7 @@
                     {% endfor %}
                   {% else %}
                     <div class="row g-2 align-items-center inline-funding-row">
+                      <input type="hidden" name="funding_id[]" value="">
                       <div class="col-sm-4">
                         <select name="funding_source[]" class="form-select form-select-sm">
                           <option value="cash">Pris dans la caisse</option>
@@ -503,11 +584,11 @@
                       </div>
                       <div class="col-sm-4">
                         <input type="text" name="funding_lender[]" list="lendersAutocomplete" class="form-control form-control-sm"
-                               placeholder="Nom du prêteur (ex: A, B...)">
+                               placeholder="Nom du prêteur (ex: Papi, Papa...)">
                       </div>
                       <div class="col-sm-3">
                         <input type="number" name="funding_amount[]" step="any" min="0" class="form-control form-control-sm inline-amt-input"
-                               placeholder="Montant" value="{{ expense.amount|floatformat:0 }}">
+                               placeholder="Montant" value="{{ expense.amount|unlocalize }}">
                       </div>
                       <div class="col-sm-1 text-end">
                         <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 remove-inline-row-btn" title="Supprimer cette ligne">
@@ -518,13 +599,16 @@
                   {% endif %}
                 </div>
 
-                <div class="d-flex align-items-center justify-content-end gap-2 mt-3 pt-2 border-top">
-                  <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#tagCollapse{{ expense.pk }}">
-                    Fermer
-                  </button>
-                  <button type="submit" class="btn btn-sm btn-primary">
-                    <i class="bi bi-check-lg"></i> Enregistrer l'étiquetage
-                  </button>
+                <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-2 border-top">
+                  <span class="small fw-semibold inline-split-status text-muted"></span>
+                  <div class="d-flex gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#tagCollapse{{ expense.pk }}">
+                      Fermer
+                    </button>
+                    <button type="submit" class="btn btn-sm btn-primary">
+                      <i class="bi bi-check-lg"></i> Enregistrer la répartition
+                    </button>
+                  </div>
                 </div>
               </form>
             </div>
@@ -564,55 +648,117 @@ document.addEventListener('DOMContentLoaded', () => {
   document.querySelectorAll('.quick-tag-form').forEach(form => {
     const container = form.querySelector('.inline-funding-rows');
     const addBtn = form.querySelector('.add-inline-funding-btn');
-    const expTotal = parseFloat((form.dataset.expenseAmount || '0').replace(/\s/g, '')) || 0;
+    const splitHalfBtn = form.querySelector('.split-half-btn');
+    const statusLabel = form.querySelector('.inline-split-status');
+    const expTotal = parseFloat(String(form.dataset.expenseAmount || '0').replace(/\s/g, '').replace(',', '.')) || 0;
 
-    function bindRemove(row) {
+    function fmt(v) {
+      return window.formatNumber ? window.formatNumber(Math.round(v)) : Math.round(v);
+    }
+
+    function updateSplitStatus() {
+      if (!statusLabel) return;
+      let sum = 0;
+      container.querySelectorAll('.inline-amt-input').forEach(inp => {
+        sum += parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+      });
+      const diff = expTotal - sum;
+      if (Math.abs(diff) < 1) {
+        statusLabel.className = 'small fw-semibold inline-split-status text-success';
+        statusLabel.innerHTML = `<i class="bi bi-check-circle-fill me-1"></i> Total réparti : ${fmt(sum)} / ${fmt(expTotal)} FCFA (Équilibré)`;
+      } else if (diff > 0) {
+        statusLabel.className = 'small fw-semibold inline-split-status text-warning-emphasis';
+        statusLabel.innerHTML = `<i class="bi bi-exclamation-circle me-1"></i> Réparti : ${fmt(sum)} / ${fmt(expTotal)} FCFA · <strong>Reste à attribuer : ${fmt(diff)} FCFA</strong>`;
+      } else {
+        statusLabel.className = 'small fw-semibold inline-split-status text-danger';
+        statusLabel.innerHTML = `<i class="bi bi-exclamation-triangle me-1"></i> Dépassement : ${fmt(sum)} / ${fmt(expTotal)} FCFA (+${fmt(-diff)} F)`;
+      }
+    }
+
+    function bindRow(row) {
       const btn = row.querySelector('.remove-inline-row-btn');
+      const amtInp = row.querySelector('.inline-amt-input');
+      if (amtInp) {
+        amtInp.addEventListener('input', updateSplitStatus);
+      }
       if (btn) {
         btn.addEventListener('click', () => {
           if (container.querySelectorAll('.inline-funding-row').length > 1) {
             row.remove();
+            updateSplitStatus();
           }
         });
       }
     }
 
-    container.querySelectorAll('.inline-funding-row').forEach(bindRemove);
+    function createInlineRow(lenderName, amountVal) {
+      const row = document.createElement('div');
+      row.className = 'row g-2 align-items-center inline-funding-row';
+      row.innerHTML = `
+        <input type="hidden" name="funding_id[]" value="">
+        <div class="col-sm-4">
+          <select name="funding_source[]" class="form-select form-select-sm">
+            <option value="cash">Pris dans la caisse</option>
+            <option value="loan" selected>En prêt (À rembourser)</option>
+            <option value="repaid">Prêt déjà remboursé</option>
+          </select>
+        </div>
+        <div class="col-sm-4">
+          <input type="text" name="funding_lender[]" list="lendersAutocomplete" class="form-control form-control-sm"
+                 placeholder="Nom du prêteur (ex: Papi, Papa...)" value="${(lenderName || '').replace(/"/g, '&quot;')}">
+        </div>
+        <div class="col-sm-3">
+          <input type="number" name="funding_amount[]" step="any" min="0" class="form-control form-control-sm inline-amt-input"
+                 placeholder="Montant" value="${amountVal !== '' && amountVal !== undefined ? amountVal : ''}">
+        </div>
+        <div class="col-sm-1 text-end">
+          <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 remove-inline-row-btn" title="Supprimer cette ligne">
+            <i class="bi bi-x"></i>
+          </button>
+        </div>
+      `;
+      bindRow(row);
+      container.appendChild(row);
+      updateSplitStatus();
+      return row;
+    }
+
+    container.querySelectorAll('.inline-funding-row').forEach(bindRow);
+    updateSplitStatus();
 
     if (addBtn) {
       addBtn.addEventListener('click', () => {
         let sum = 0;
         container.querySelectorAll('.inline-amt-input').forEach(inp => {
-          sum += parseFloat(inp.value) || 0;
+          sum += parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
         });
         const rem = Math.max(expTotal - sum, 0);
+        const newRow = createInlineRow('', rem > 0 ? rem : '');
+        const lenderInp = newRow.querySelector('input[name="funding_lender[]"]');
+        if (lenderInp) lenderInp.focus();
+      });
+    }
 
-        const row = document.createElement('div');
-        row.className = 'row g-2 align-items-center inline-funding-row';
-        row.innerHTML = `
-          <div class="col-sm-4">
-            <select name="funding_source[]" class="form-select form-select-sm">
-              <option value="cash">Pris dans la caisse</option>
-              <option value="loan" selected>En prêt (À rembourser)</option>
-              <option value="repaid">Prêt déjà remboursé</option>
-            </select>
-          </div>
-          <div class="col-sm-4">
-            <input type="text" name="funding_lender[]" list="lendersAutocomplete" class="form-control form-control-sm"
-                   placeholder="Nom du prêteur (ex: A, B...)">
-          </div>
-          <div class="col-sm-3">
-            <input type="number" name="funding_amount[]" step="any" min="0" class="form-control form-control-sm inline-amt-input"
-                   placeholder="Montant" value="${rem > 0 ? rem : ''}">
-          </div>
-          <div class="col-sm-1 text-end">
-            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2 remove-inline-row-btn" title="Supprimer cette ligne">
-              <i class="bi bi-x"></i>
-            </button>
-          </div>
-        `;
-        bindRemove(row);
-        container.appendChild(row);
+    if (splitHalfBtn) {
+      splitHalfBtn.addEventListener('click', () => {
+        const rows = container.querySelectorAll('.inline-funding-row');
+        const half1 = Math.floor(expTotal / 2);
+        const half2 = expTotal - half1;
+        let name1 = '';
+        let name2 = '';
+        if (rows.length >= 1) {
+          const rawName = (rows[0].querySelector('input[name="funding_lender[]"]').value || '').trim();
+          if (rawName.includes('/')) {
+            const parts = rawName.split('/').map(s => s.trim()).filter(Boolean);
+            name1 = parts[0] || '';
+            name2 = parts[1] || '';
+          } else {
+            name1 = rawName;
+          }
+        }
+        container.innerHTML = '';
+        createInlineRow(name1, half1);
+        createInlineRow(name2, half2);
       });
     }
   });

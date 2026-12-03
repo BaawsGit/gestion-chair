@@ -1446,6 +1446,73 @@ class FeedFormulationAndPreparationTests(TestCase):
         self.assertEqual(stats["updated_from_remote"], 1)
         self.assertEqual(stats["pk_collisions_remapped"], 2)
 
+    def test_multi_lender_split_and_independent_partial_repayments(self):
+        cat_aliment, _ = ExpenseCategory.objects.get_or_create(name="Aliment")
+        # 1. Record 200,000 FCFA paid sale so we have cash in the cash box
+        Sale.objects.create(
+            batch=self.batch,
+            date=timezone.localdate(),
+            quantity_sold=80,
+            unit_price=Decimal("2500.00"),
+            payment_status=Sale.PaymentStatus.PAID,
+        )
+        # 2. Single expense of 169,250 FCFA split between Papi (100,000 F) and Papa (69,250 F) without duplicating the expense
+        exp = Expense.objects.create(
+            batch=self.batch,
+            category=cat_aliment,
+            date=timezone.localdate(),
+            designation="Achat commun Papi & Papa",
+            amount=Decimal("169250.00"),
+        )
+        resp_split = self.client.post(f"/finances/depenses/{exp.pk}/etiqueter/", {
+            "funding_source[]": ["loan", "loan"],
+            "funding_lender[]": ["Papi", "Papa"],
+            "funding_amount[]": ["100000", "69250"],
+        })
+        self.assertEqual(resp_split.status_code, 302)
+        # Still ONE single expense!
+        self.assertEqual(Expense.objects.filter(designation="Achat commun Papi & Papa").count(), 1)
+        self.assertEqual(exp.fundings.count(), 2)
+
+        # 3. Settle 100% of Papa (69,250 F from caisse) while paying only a partial 40,000 F to Papi (25,000 F caisse + 15,000 F hors caisse)
+        self.client.post("/finances/preteurs/rembourser/", {
+            "lender_name": "Papa",
+            "batch": str(self.batch.pk),
+            "from_cash": "1",
+        })
+        self.client.post("/finances/preteurs/rembourser/", {
+            "lender_name": "Papi",
+            "batch": str(self.batch.pk),
+            "amount_to_repay": "25000",
+            "from_cash": "1",
+        })
+        self.client.post("/finances/preteurs/rembourser/", {
+            "lender_name": "Papi",
+            "batch": str(self.batch.pk),
+            "amount_to_repay": "15000",
+            "from_cash": "0",
+        })
+
+        # 4. Verify exact lender balances and cash box balance!
+        resp_fin = self.client.get(f"/lots/{self.batch.pk}/finances/")
+        summary = resp_fin.context["summary"]
+        lenders = {l["name"]: l for l in summary["lenders_breakdown"]}
+
+        # Papa: borrowed 69,250, repaid 69,250, remaining 0
+        self.assertEqual(lenders["Papa"]["repaid"], Decimal("69250.00"))
+        self.assertEqual(lenders["Papa"]["remaining"], Decimal("0.00"))
+
+        # Papi: borrowed 100,000, repaid 40,000 (25k caisse + 15k hors caisse), remaining 60,000
+        self.assertEqual(lenders["Papi"]["repaid"], Decimal("40000.00"))
+        self.assertEqual(lenders["Papi"]["remaining"], Decimal("60000.00"))
+
+        # Cash box: 200,000 sales - 69,250 (Papa caisse) - 25,000 (Papi caisse) = 105,750 FCFA!
+        # (The 15,000 F hors caisse must NOT reduce the cash box!)
+        self.assertEqual(summary["cash_repayments_total"], Decimal("94250.00"))
+        self.assertEqual(summary["cash_balance"], Decimal("105750.00"))
+        self.assertEqual(summary["total_remaining_debt"], Decimal("60000.00"))
+
+
 
 
 

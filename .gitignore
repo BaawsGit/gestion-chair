@@ -8,5 +8,7 @@ staticfiles/
 *.sqlite3*
 .vercel/
 sauvegarde_*.json
+last_sync_snapshot.json
+sync_logs/
 
 

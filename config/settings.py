@@ -113,6 +113,27 @@ else:
             }
         }
 
+# Base distante optionnelle (ex: Supabase) utilisée uniquement pour la synchronisation programmée
+remote_database_url = os.environ.get("REMOTE_DATABASE_URL")
+if remote_database_url:
+    if dj_database_url:
+        DATABASES["remote"] = dj_database_url.config(
+            default=remote_database_url,
+            conn_max_age=0,
+            conn_health_checks=True,
+        )
+    else:
+        parsed_remote = urlparse(remote_database_url)
+        DATABASES["remote"] = {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": parsed_remote.path.lstrip("/"),
+            "USER": unquote(parsed_remote.username or ""),
+            "PASSWORD": unquote(parsed_remote.password or ""),
+            "HOST": parsed_remote.hostname or "",
+            "PORT": str(parsed_remote.port or 5432),
+            "CONN_MAX_AGE": 0,
+        }
+
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator"},

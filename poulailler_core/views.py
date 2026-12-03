@@ -1931,11 +1931,43 @@ def lender_repay_all(request):
 @login_required
 @admin_required
 def data_sync_view(request):
-    from .backup import get_current_data_counts
+    from django.conf import settings
+    from .backup import get_current_data_counts, get_recent_sync_logs
 
     return render(request, "poulailler_core/data_sync.html", {
         "data_counts": get_current_data_counts(),
+        "remote_configured": "remote" in settings.DATABASES,
+        "sync_logs": get_recent_sync_logs(limit=8),
     })
+
+
+@login_required
+@admin_required
+def data_sync_now(request):
+    from .backup import sync_local_and_remote
+
+    if request.method != "POST":
+        return redirect("data-sync")
+
+    direction = request.POST.get("direction", "both")
+    if direction not in ("both", "push", "pull"):
+        direction = "both"
+
+    try:
+        result = sync_local_and_remote(prefer="local", direction=direction)
+        if not result["changed"]:
+            messages.info(request, f"Local et En ligne sont déjà 100 % identiques ({result['total_records']} enregistrements).")
+        else:
+            messages.success(
+                request,
+                f"Synchronisation automatique réussie ({result['total_records']} enregistrements) — "
+                f"Local mis à jour : {'Oui' if result['local_updated'] else 'Non'} · "
+                f"En ligne mis à jour : {'Oui' if result['remote_updated'] else 'Non'}.",
+            )
+    except Exception as exc:
+        messages.error(request, f"Erreur lors de la synchronisation avec la base en ligne : {exc}")
+
+    return redirect("data-sync")
 
 
 @login_required

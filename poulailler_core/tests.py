@@ -1396,6 +1396,57 @@ class FeedFormulationAndPreparationTests(TestCase):
         self.assertEqual(Expense.objects.filter(designation="Dépense à sauvegarder").count(), 1)
         self.assertEqual(ExpenseFunding.objects.filter(lender_name="Prêteur Test").count(), 1)
 
+    def test_three_way_merge_handles_adds_edits_deletes_and_pk_collisions(self):
+        from .backup import three_way_merge_records
+
+        base = [
+            {"model": "poulailler_core.batch", "pk": 1, "fields": {"name": "Lot 1"}},
+            {"model": "poulailler_core.expensecategory", "pk": 1, "fields": {"name": "Divers"}},
+            {"model": "poulailler_core.expense", "pk": 1, "fields": {"batch": 1, "category": 1, "designation": "Gardé", "amount": "1000.00"}},
+            {"model": "poulailler_core.expense", "pk": 2, "fields": {"batch": 1, "category": 1, "designation": "À supprimer en local", "amount": "2000.00"}},
+            {"model": "poulailler_core.expense", "pk": 3, "fields": {"batch": 1, "category": 1, "designation": "À modifier en ligne", "amount": "3000.00"}},
+        ]
+        # Local deletes Expense #2 and adds a new Expense #4 + Funding #10
+        local = [
+            {"model": "poulailler_core.batch", "pk": 1, "fields": {"name": "Lot 1"}},
+            {"model": "poulailler_core.expensecategory", "pk": 1, "fields": {"name": "Divers"}},
+            {"model": "poulailler_core.expense", "pk": 1, "fields": {"batch": 1, "category": 1, "designation": "Gardé", "amount": "1000.00"}},
+            {"model": "poulailler_core.expense", "pk": 3, "fields": {"batch": 1, "category": 1, "designation": "À modifier en ligne", "amount": "3000.00"}},
+            {"model": "poulailler_core.expense", "pk": 4, "fields": {"batch": 1, "category": 1, "designation": "Ajout Local", "amount": "4000.00"}},
+            {"model": "poulailler_core.expensefunding", "pk": 10, "fields": {"expense": 4, "source_type": "cash", "amount": "4000.00"}},
+        ]
+        # Remote modifies Expense #3 AND simultaneously adds a new Expense #4 (PK collision!) + Funding #10 pointing to Remote Expense #4
+        remote = [
+            {"model": "poulailler_core.batch", "pk": 1, "fields": {"name": "Lot 1"}},
+            {"model": "poulailler_core.expensecategory", "pk": 1, "fields": {"name": "Divers"}},
+            {"model": "poulailler_core.expense", "pk": 1, "fields": {"batch": 1, "category": 1, "designation": "Gardé", "amount": "1000.00"}},
+            {"model": "poulailler_core.expense", "pk": 2, "fields": {"batch": 1, "category": 1, "designation": "À supprimer en local", "amount": "2000.00"}},
+            {"model": "poulailler_core.expense", "pk": 3, "fields": {"batch": 1, "category": 1, "designation": "Modifié En Ligne", "amount": "3500.00"}},
+            {"model": "poulailler_core.expense", "pk": 4, "fields": {"batch": 1, "category": 1, "designation": "Ajout En Ligne", "amount": "5000.00"}},
+            {"model": "poulailler_core.expensefunding", "pk": 10, "fields": {"expense": 4, "source_type": "loan", "lender_name": "B", "amount": "5000.00"}},
+        ]
+
+        merged, stats = three_way_merge_records(base, local, remote)
+        merged_expenses = {r["pk"]: r["fields"] for r in merged if r["model"] == "poulailler_core.expense"}
+        merged_fundings = [r for r in merged if r["model"] == "poulailler_core.expensefunding"]
+
+        # Expense #2 deleted locally MUST stay deleted
+        self.assertNotIn(2, merged_expenses)
+        # Expense #3 modified remotely MUST have updated designation & amount
+        self.assertEqual(merged_expenses[3]["designation"], "Modifié En Ligne")
+        self.assertEqual(merged_expenses[3]["amount"], "3500.00")
+        # BOTH Expense #4 (local) and Remote's colliding Expense #4 (remapped to #5) MUST exist!
+        self.assertEqual(merged_expenses[4]["designation"], "Ajout Local")
+        self.assertEqual(merged_expenses[5]["designation"], "Ajout En Ligne")
+        # Both fundings MUST exist, and Remote's funding must now point to remapped Expense #5!
+        self.assertEqual(len(merged_fundings), 2)
+        remote_funding = next(f for f in merged_fundings if f["fields"].get("lender_name") == "B")
+        self.assertEqual(remote_funding["fields"]["expense"], 5)
+        self.assertEqual(stats["deleted_from_local"], 1)
+        self.assertEqual(stats["updated_from_remote"], 1)
+        self.assertEqual(stats["pk_collisions_remapped"], 2)
+
+
 
 
 

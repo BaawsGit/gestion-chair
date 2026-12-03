@@ -52,4 +52,5 @@ urlpatterns = [
     path("sauvegarde/", views.data_sync_view, name="data-sync"),
     path("sauvegarde/exporter/", views.data_export_download, name="data-export"),
     path("sauvegarde/importer/", views.data_import_upload, name="data-import"),
+    path("sauvegarde/synchroniser/", views.data_sync_now, name="data-sync-now"),
 ]

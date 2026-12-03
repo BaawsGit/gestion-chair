@@ -43,6 +43,64 @@
   </div>
 </div>
 
+{% if remote_configured %}
+<!-- Automatic Scheduled Bidirectional Sync Panel (Local <-> Vercel/Supabase) -->
+<div class="app-card mb-4 border-success border-opacity-50">
+  <div class="card-header-clean flex-wrap">
+    <div>
+      <h2 class="card-title-clean">
+        <i class="bi bi-arrow-left-right text-success"></i>
+        <span>Synchronisation Bidirectionnelle Automatique (Local ↔ Vercel)</span>
+      </h2>
+      <div class="small text-muted mt-1">
+        Votre application locale reste ultra-rapide sur SQLite et se synchronise automatiquement chaque nuit à <strong>01h00</strong> avec la base en ligne (ajouts, modifications et suppressions dans les deux sens).
+      </div>
+    </div>
+    <span class="app-badge badge-success-soft">
+      <i class="bi bi-clock-fill me-1"></i> Programmée à 01h00
+    </span>
+  </div>
+
+  <div class="d-flex flex-wrap gap-2 mb-3">
+    <form method="post" action="{% url 'data-sync-now' %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="direction" value="both">
+      <button type="submit" class="btn-app-primary">
+        <i class="bi bi-arrow-repeat"></i>
+        <span>Synchroniser maintenant (Local ↔ En ligne)</span>
+      </button>
+    </form>
+    <form method="post" action="{% url 'data-sync-now' %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="direction" value="push">
+      <button type="submit" class="btn-app-secondary" title="Envoyer l'état exact du local vers la version en ligne">
+        <i class="bi bi-cloud-upload"></i>
+        <span>Forcer Local → En ligne</span>
+      </button>
+    </form>
+    <form method="post" action="{% url 'data-sync-now' %}" class="d-inline">
+      {% csrf_token %}
+      <input type="hidden" name="direction" value="pull">
+      <button type="submit" class="btn-app-secondary" title="Récupérer l'état exact de la version en ligne vers le local">
+        <i class="bi bi-cloud-download"></i>
+        <span>Forcer En ligne → Local</span>
+      </button>
+    </form>
+  </div>
+
+  {% if sync_logs %}
+  <div class="p-3 rounded-3 bg-light border">
+    <div class="small fw-bold text-muted mb-2"><i class="bi bi-journal-text me-1"></i> Dernières synchronisations :</div>
+    <div class="d-flex flex-column gap-1 small font-monospace text-dark">
+      {% for line in sync_logs %}
+        <div>{{ line }}</div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+
 <div class="row g-4">
   <!-- 1. Export Card -->
   <div class="col-lg-6">

@@ -208,7 +208,7 @@ def treasury_summary(batch_id=None):
 
     sales_qs = Sale.objects.all()
     expenses_qs = Expense.objects.prefetch_related("fundings").all()
-    fundings_qs = ExpenseFunding.objects.select_related("expense").all()
+    fundings_qs = ExpenseFunding.objects.select_related("expense", "expense__category").order_by("-expense__date", "-pk")
 
     if batch_id:
         if batch_id == "general":
@@ -257,12 +257,24 @@ def treasury_summary(batch_id=None):
                 "remaining": Decimal("0.00"),
                 "count": 0,
                 "funding_ids": [],
+                "open_fundings": [],
             })
             entry["borrowed"] += borrowed
             entry["repaid"] += repaid
             entry["remaining"] += remaining
             entry["count"] += 1
             entry["funding_ids"].append(f.pk)
+            if remaining > Decimal("0.00"):
+                entry["open_fundings"].append({
+                    "pk": f.pk,
+                    "expense_pk": f.expense_id,
+                    "date": f.expense.date,
+                    "designation": f.expense.designation,
+                    "category_name": f.expense.category.name if f.expense.category_id else "",
+                    "amount": borrowed.quantize(CENT),
+                    "repaid": repaid.quantize(CENT),
+                    "remaining": remaining.quantize(CENT),
+                })
 
     total_expenses_amount = Decimal("0.00")
     tagged_expenses_amount = Decimal("0.00")

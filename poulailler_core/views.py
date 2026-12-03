@@ -1938,13 +1938,19 @@ def funding_repay(request, pk):
 @login_required
 @admin_required
 def lender_repay_all(request):
-    """Rembourser un prêteur : soit un montant partiel (réparti automatiquement sur ses prêts), soit tout solder."""
+    """
+    Rembourser un prêteur :
+    - mode='selected' : remboursement ciblé sur les dépenses cochées (total ou partiel par dépense choisie)
+    - amount_to_repay : remboursement global d'un montant libre réparti sur les prêts du prêteur
+    - par défaut : solder 100 % de tous les prêts restants de ce prêteur
+    """
     if request.method != "POST":
         return redirect("finance-dashboard")
 
     lender_name = (request.POST.get("lender_name") or "").strip()
     from_cash = request.POST.get("from_cash") in ("1", "true", "True", "on")
     batch_id = (request.POST.get("batch") or "").strip()
+    mode = (request.POST.get("mode") or "").strip()
     custom_amount_raw = (request.POST.get("amount_to_repay") or "").strip()
 
     if not lender_name:
@@ -1962,64 +1968,114 @@ def lender_repay_all(request):
         else:
             qs = qs.filter(expense__batch_id=batch_id)
 
-    budget = None
-    if custom_amount_raw:
-        budget = _parse_clean_decimal(custom_amount_raw, default=Decimal("0.00"))
-        if budget <= Decimal("0.00"):
-            messages.warning(request, "Veuillez indiquer un montant de remboursement supérieur à 0 FCFA.")
-            return redirect(request.POST.get("next") or "/finances/")
-
     total_settled = Decimal("0.00")
     remaining_after_total = Decimal("0.00")
     count = 0
 
-    with transaction.atomic():
-        for f in qs:
-            rem = f.remaining_to_repay
-            if rem <= Decimal("0.00"):
-                continue
+    if mode == "selected":
+        selected_ids = set(request.POST.getlist("selected_fundings[]"))
+        if not selected_ids:
+            messages.warning(
+                request,
+                f"Veuillez cocher au moins une dépense à rembourser pour « {lender_name} ».",
+            )
+            return redirect(request.POST.get("next") or "/finances/")
 
-            if budget is None:
-                pay_here = rem
-            else:
-                if budget <= Decimal("0.00"):
+        with transaction.atomic():
+            for f in qs:
+                rem = f.remaining_to_repay
+                if rem <= Decimal("0.00"):
+                    continue
+                if str(f.pk) not in selected_ids:
                     remaining_after_total += rem
                     continue
-                pay_here = min(rem, budget)
-                budget -= pay_here
 
-            if pay_here > Decimal("0.00"):
-                prior_cash_repaid = f.cash_outflow
-                f.amount_repaid = (f.amount_repaid + pay_here).quantize(Decimal("0.01"))
-                if from_cash:
-                    f.amount_repaid_from_cash = (prior_cash_repaid + pay_here).quantize(Decimal("0.01"))
-                    f.repaid_from_cash = True
+                raw_amt = (request.POST.get(f"funding_pay_amount_{f.pk}") or "").strip()
+                if raw_amt:
+                    parsed = _parse_clean_decimal(raw_amt, default=Decimal("0.00"))
+                    pay_here = min(max(parsed, Decimal("0.00")), rem)
                 else:
-                    f.amount_repaid_from_cash = prior_cash_repaid.quantize(Decimal("0.01"))
-                    f.repaid_from_cash = f.amount_repaid_from_cash > Decimal("0.00")
+                    pay_here = rem
 
-                if f.amount_repaid >= f.amount:
-                    f.amount_repaid = f.amount
-                    f.source_type = ExpenseFunding.SourceType.REPAID
-                else:
-                    f.source_type = ExpenseFunding.SourceType.LOAN
-                f.repaid_date = timezone.localdate()
-                f.save()
-                total_settled += pay_here
-                count += 1
+                if pay_here > Decimal("0.00"):
+                    prior_cash_repaid = f.cash_outflow
+                    f.amount_repaid = (f.amount_repaid + pay_here).quantize(Decimal("0.01"))
+                    if from_cash:
+                        f.amount_repaid_from_cash = (prior_cash_repaid + pay_here).quantize(Decimal("0.01"))
+                        f.repaid_from_cash = True
+                    else:
+                        f.amount_repaid_from_cash = prior_cash_repaid.quantize(Decimal("0.01"))
+                        f.repaid_from_cash = f.amount_repaid_from_cash > Decimal("0.00")
+
+                    if f.amount_repaid >= f.amount:
+                        f.amount_repaid = f.amount
+                        f.source_type = ExpenseFunding.SourceType.REPAID
+                    else:
+                        f.source_type = ExpenseFunding.SourceType.LOAN
+                    f.repaid_date = timezone.localdate()
+                    f.save()
+                    total_settled += pay_here
+                    count += 1
                 remaining_after_total += f.remaining_to_repay
+
+        if total_settled <= Decimal("0.00"):
+            messages.warning(request, "Aucun montant valide (> 0 FCFA) n'a été saisi sur les dépenses cochées.")
+            return redirect(request.POST.get("next") or "/finances/")
+    else:
+        budget = None
+        if custom_amount_raw:
+            budget = _parse_clean_decimal(custom_amount_raw, default=Decimal("0.00"))
+            if budget <= Decimal("0.00"):
+                messages.warning(request, "Veuillez indiquer un montant de remboursement supérieur à 0 FCFA.")
+                return redirect(request.POST.get("next") or "/finances/")
+
+        with transaction.atomic():
+            for f in qs:
+                rem = f.remaining_to_repay
+                if rem <= Decimal("0.00"):
+                    continue
+
+                if budget is None:
+                    pay_here = rem
+                else:
+                    if budget <= Decimal("0.00"):
+                        remaining_after_total += rem
+                        continue
+                    pay_here = min(rem, budget)
+                    budget -= pay_here
+
+                if pay_here > Decimal("0.00"):
+                    prior_cash_repaid = f.cash_outflow
+                    f.amount_repaid = (f.amount_repaid + pay_here).quantize(Decimal("0.01"))
+                    if from_cash:
+                        f.amount_repaid_from_cash = (prior_cash_repaid + pay_here).quantize(Decimal("0.01"))
+                        f.repaid_from_cash = True
+                    else:
+                        f.amount_repaid_from_cash = prior_cash_repaid.quantize(Decimal("0.01"))
+                        f.repaid_from_cash = f.amount_repaid_from_cash > Decimal("0.00")
+
+                    if f.amount_repaid >= f.amount:
+                        f.amount_repaid = f.amount
+                        f.source_type = ExpenseFunding.SourceType.REPAID
+                    else:
+                        f.source_type = ExpenseFunding.SourceType.LOAN
+                    f.repaid_date = timezone.localdate()
+                    f.save()
+                    total_settled += pay_here
+                    count += 1
+                    remaining_after_total += f.remaining_to_repay
 
     caisse_note = " (prélevé sur la caisse)" if from_cash else " (hors caisse)"
     if remaining_after_total > Decimal("0.00"):
         messages.success(
             request,
-            f"Remboursement partiel de {total_settled:,.0f} FCFA enregistré pour « {lender_name} »{caisse_note}. "
+            f"Remboursement de {total_settled:,.0f} FCFA enregistré sur {count} dépense(s) pour « {lender_name} »{caisse_note}. "
             f"Reste à lui devoir : {remaining_after_total:,.0f} FCFA.",
         )
     else:
         messages.success(
             request,
-            f"Tous les prêts de « {lender_name} » ont été soldés ({count} ligne(s) pour un total de {total_settled:,.0f} FCFA{caisse_note}).",
+            f"Tous les prêts de « {lender_name} » ont été soldés ({count} dépense(s) pour un total de {total_settled:,.0f} FCFA{caisse_note}).",
         )
     redirect_to = request.POST.get("next") or "/finances/"
     return redirect(redirect_to)

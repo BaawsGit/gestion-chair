@@ -1512,6 +1512,58 @@ class FeedFormulationAndPreparationTests(TestCase):
         self.assertEqual(summary["cash_balance"], Decimal("105750.00"))
         self.assertEqual(summary["total_remaining_debt"], Decimal("60000.00"))
 
+    def test_selective_expense_repayment_for_lender(self):
+        cat_aliment, _ = ExpenseCategory.objects.get_or_create(name="Aliment")
+        Sale.objects.create(
+            batch=self.batch, date=timezone.localdate(), quantity_sold=100,
+            unit_price=Decimal("3000.00"), payment_status=Sale.PaymentStatus.PAID,
+        )
+        # Papi financed 3 distinct expenses: 50,000 F, 80,000 F, 40,000 F (total 170,000 F)
+        e1 = Expense.objects.create(batch=self.batch, category=cat_aliment, date=timezone.localdate(), designation="Poussins", amount=Decimal("50000.00"))
+        e2 = Expense.objects.create(batch=self.batch, category=cat_aliment, date=timezone.localdate(), designation="Aliment 1", amount=Decimal("80000.00"))
+        e3 = Expense.objects.create(batch=self.batch, category=cat_aliment, date=timezone.localdate(), designation="Médicaments", amount=Decimal("40000.00"))
+        f1 = ExpenseFunding.objects.create(expense=e1, source_type=ExpenseFunding.SourceType.LOAN, lender_name="Papi", amount=Decimal("50000.00"))
+        f2 = ExpenseFunding.objects.create(expense=e2, source_type=ExpenseFunding.SourceType.LOAN, lender_name="Papi", amount=Decimal("80000.00"))
+        f3 = ExpenseFunding.objects.create(expense=e3, source_type=ExpenseFunding.SourceType.LOAN, lender_name="Papi", amount=Decimal("40000.00"))
+
+        # User picks ONLY e2 (partial 30,000 F out of 80,000 F) and e3 (full 40,000 F), leaving e1 untouched!
+        resp = self.client.post("/finances/preteurs/rembourser/", {
+            "mode": "selected",
+            "lender_name": "Papi",
+            "batch": str(self.batch.pk),
+            "from_cash": "1",
+            "selected_fundings[]": [str(f2.pk), str(f3.pk)],
+            f"funding_pay_amount_{f2.pk}": "30000",
+            f"funding_pay_amount_{f3.pk}": "40000",
+        })
+        self.assertEqual(resp.status_code, 302)
+
+        f1.refresh_from_db()
+        f2.refresh_from_db()
+        f3.refresh_from_db()
+
+        # e1 untouched (still 50,000 F due)
+        self.assertEqual(f1.remaining_to_repay, Decimal("50000.00"))
+        self.assertEqual(f1.source_type, ExpenseFunding.SourceType.LOAN)
+        # e2 partially paid (30,000 F paid, 50,000 F remaining)
+        self.assertEqual(f2.amount_repaid, Decimal("30000.00"))
+        self.assertEqual(f2.remaining_to_repay, Decimal("50000.00"))
+        self.assertEqual(f2.source_type, ExpenseFunding.SourceType.LOAN)
+        # e3 fully settled (40,000 F paid, 0 F remaining)
+        self.assertEqual(f3.amount_repaid, Decimal("40000.00"))
+        self.assertEqual(f3.remaining_to_repay, Decimal("0.00"))
+        self.assertEqual(f3.source_type, ExpenseFunding.SourceType.REPAID)
+
+        # Total repaid to Papi = 70,000 F from caisse -> remaining due = 100,000 F, cash balance = 300,000 - 70,000 = 230,000 F
+        resp_fin = self.client.get(f"/lots/{self.batch.pk}/finances/")
+        summary = resp_fin.context["summary"]
+        papi = next(l for l in summary["lenders_breakdown"] if l["name"] == "Papi")
+        self.assertEqual(papi["repaid"], Decimal("70000.00"))
+        self.assertEqual(papi["remaining"], Decimal("100000.00"))
+        self.assertEqual(len(papi["open_fundings"]), 2)
+        self.assertEqual(summary["cash_balance"], Decimal("230000.00"))
+
+
 
 
 

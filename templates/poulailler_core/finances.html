@@ -255,34 +255,102 @@
         {% if user.is_staff and lender.remaining > 0 %}
         <tr class="collapse bg-light" id="lenderPayCollapse{{ forloop.counter }}">
           <td colspan="7" class="p-3">
-            <form method="post" action="{% url 'lender-repay-all' %}" class="row g-2 align-items-end">
+            <form method="post" action="{% url 'lender-repay-all' %}" class="lender-selective-repay-form bg-white p-3 rounded border shadow-sm" data-lender-remaining="{{ lender.remaining|unlocalize }}">
               {% csrf_token %}
+              <input type="hidden" name="mode" value="selected">
               <input type="hidden" name="lender_name" value="{{ lender.name }}">
               <input type="hidden" name="batch" value="{{ selected_batch|default:'' }}">
               <input type="hidden" name="next" value="{{ request.get_full_path }}">
-              <div class="col-md-4">
-                <label class="form-label small fw-bold mb-1">
-                  <i class="bi bi-cash-stack text-success me-1"></i> Montant à verser à <strong>{{ lender.name }}</strong> (FCFA)
-                </label>
-                <input type="number" name="amount_to_repay" step="any" min="1" max="{{ lender.remaining|unlocalize }}"
-                       value="{{ lender.remaining|unlocalize }}" class="form-control form-control-sm" required
-                       placeholder="Ex: 50000 (reste {{ lender.remaining|floatformat:0 }} F)">
-                <div class="form-text small">Reste dû : {{ lender.remaining|floatformat:0 }} FCFA (modifiable pour un remboursement partiel).</div>
+
+              <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 pb-2 border-bottom">
+                <div>
+                  <div class="fw-bold text-dark">
+                    <i class="bi bi-list-check text-success me-1"></i>
+                    Choisissez la ou les dépenses à rembourser pour <span class="text-primary">{{ lender.name }}</span>
+                  </div>
+                  <div class="small text-muted">
+                    Cochez les dépenses concernées : vous pouvez solder entièrement une dépense ou modifier son montant pour n'en payer qu'une partie.
+                  </div>
+                </div>
+                <div class="d-flex gap-2">
+                  <button type="button" class="btn btn-sm btn-outline-primary py-0 px-2 select-all-lender-btn">
+                    <i class="bi bi-check2-square"></i> Tout cocher
+                  </button>
+                  <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2 unselect-all-lender-btn">
+                    Tout décocher
+                  </button>
+                </div>
               </div>
-              <div class="col-md-4">
-                <label class="form-label small fw-bold mb-1">Origine du remboursement</label>
-                <select name="from_cash" class="form-select form-select-sm">
-                  <option value="1" selected>Pris dans la caisse (déduit du solde de trésorerie)</option>
-                  <option value="0">Hors caisse (argent personnel / externe)</option>
-                </select>
+
+              <div class="table-responsive mb-3">
+                <table class="table table-sm table-hover align-middle mb-0">
+                  <thead class="table-light">
+                    <tr>
+                      <th style="width: 38px;" class="text-center">Payer</th>
+                      <th>Date</th>
+                      <th>Dépense imputée à {{ lender.name }}</th>
+                      <th class="text-end">Avancé</th>
+                      <th class="text-end">Reste dû</th>
+                      <th style="width: 190px;" class="text-end">Montant à payer (FCFA)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {% for item in lender.open_fundings %}
+                    <tr class="lender-funding-pick-row">
+                      <td class="text-center">
+                        <input type="checkbox" class="form-check-input lender-funding-checkbox"
+                               name="selected_fundings[]" value="{{ item.pk }}"
+                               id="pick_f_{{ item.pk }}">
+                      </td>
+                      <td class="text-nowrap small text-muted">{{ item.date|date:'d/m/Y' }}</td>
+                      <td>
+                        <label for="pick_f_{{ item.pk }}" class="fw-semibold text-dark mb-0" style="cursor: pointer;">
+                          {{ item.designation }}
+                        </label>
+                        {% if item.category_name %}
+                          <span class="badge bg-light text-muted border ms-1" style="font-size: 0.7rem;">{{ item.category_name }}</span>
+                        {% endif %}
+                        {% if item.repaid > 0 %}
+                          <div class="small text-success">Déjà remboursé : {{ item.repaid|floatformat:0 }} FCFA</div>
+                        {% endif %}
+                      </td>
+                      <td class="text-end text-nowrap small">{{ item.amount|floatformat:0 }} F</td>
+                      <td class="text-end text-nowrap fw-bold text-danger">{{ item.remaining|floatformat:0 }} F</td>
+                      <td class="text-end">
+                        <input type="number" name="funding_pay_amount_{{ item.pk }}"
+                               step="any" min="0" max="{{ item.remaining|unlocalize }}"
+                               value="{{ item.remaining|unlocalize }}"
+                               data-max-remaining="{{ item.remaining|unlocalize }}"
+                               class="form-control form-control-sm text-end lender-funding-pay-input"
+                               placeholder="Montant">
+                      </td>
+                    </tr>
+                    {% endfor %}
+                  </tbody>
+                </table>
               </div>
-              <div class="col-md-4 d-flex gap-2 justify-content-end">
-                <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#lenderPayCollapse{{ forloop.counter }}">
-                  Annuler
-                </button>
-                <button type="submit" class="btn btn-sm btn-success fw-semibold">
-                  <i class="bi bi-check-lg me-1"></i> Enregistrer le remboursement
-                </button>
+
+              <div class="row g-2 align-items-center pt-2 border-top">
+                <div class="col-md-4">
+                  <div class="small text-muted">Total sélectionné à verser :</div>
+                  <div class="fw-bold fs-6 text-success lender-selected-total">0 FCFA</div>
+                  <div class="small text-muted lender-after-remaining">Reste dû après paiement : {{ lender.remaining|floatformat:0 }} FCFA</div>
+                </div>
+                <div class="col-md-4">
+                  <label class="form-label small fw-bold mb-1">Origine du remboursement</label>
+                  <select name="from_cash" class="form-select form-select-sm">
+                    <option value="1" selected>Pris dans la caisse (déduit du solde de trésorerie)</option>
+                    <option value="0">Hors caisse (argent personnel / externe)</option>
+                  </select>
+                </div>
+                <div class="col-md-4 d-flex gap-2 justify-content-end">
+                  <button type="button" class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#lenderPayCollapse{{ forloop.counter }}">
+                    Fermer
+                  </button>
+                  <button type="submit" class="btn btn-sm btn-success fw-semibold">
+                    <i class="bi bi-check-lg me-1"></i> Valider le remboursement
+                  </button>
+                </div>
               </div>
             </form>
           </td>
@@ -645,6 +713,87 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', () => {
+  // 1. Selective per-expense repayment forms inside "Situation des Prêteurs"
+  document.querySelectorAll('.lender-selective-repay-form').forEach(form => {
+    const totalRemaining = parseFloat(String(form.dataset.lenderRemaining || '0').replace(/\s/g, '').replace(',', '.')) || 0;
+    const totalDisplay = form.querySelector('.lender-selected-total');
+    const afterDisplay = form.querySelector('.lender-after-remaining');
+    const selectAllBtn = form.querySelector('.select-all-lender-btn');
+    const unselectAllBtn = form.querySelector('.unselect-all-lender-btn');
+    const rows = form.querySelectorAll('.lender-funding-pick-row');
+
+    const fmt = (v) => window.formatNumber ? window.formatNumber(Math.round(v)) : Math.round(v);
+
+    function refreshSelectedTotal() {
+      let sum = 0;
+      let checkedCount = 0;
+      rows.forEach(row => {
+        const cb = row.querySelector('.lender-funding-checkbox');
+        const inp = row.querySelector('.lender-funding-pay-input');
+        if (cb && cb.checked) {
+          checkedCount += 1;
+          row.classList.add('table-success', 'bg-opacity-25');
+          const maxVal = parseFloat(String(inp.dataset.maxRemaining || '0').replace(',', '.')) || 0;
+          const entered = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+          sum += Math.min(Math.max(entered, 0), maxVal);
+        } else {
+          row.classList.remove('table-success', 'bg-opacity-25');
+        }
+      });
+      if (totalDisplay) {
+        totalDisplay.textContent = `${fmt(sum)} FCFA (${checkedCount} dépense(s))`;
+      }
+      if (afterDisplay) {
+        const remAfter = Math.max(totalRemaining - sum, 0);
+        afterDisplay.textContent = `Reste dû après paiement : ${fmt(remAfter)} FCFA`;
+      }
+    }
+
+    rows.forEach(row => {
+      const cb = row.querySelector('.lender-funding-checkbox');
+      const inp = row.querySelector('.lender-funding-pay-input');
+      if (cb) {
+        cb.addEventListener('change', refreshSelectedTotal);
+      }
+      if (inp) {
+        inp.addEventListener('input', () => {
+          const val = parseFloat(String(inp.value || '0').replace(',', '.')) || 0;
+          if (cb && val > 0 && !cb.checked) {
+            cb.checked = true;
+          }
+          refreshSelectedTotal();
+        });
+      }
+    });
+
+    if (selectAllBtn) {
+      selectAllBtn.addEventListener('click', () => {
+        rows.forEach(row => {
+          const cb = row.querySelector('.lender-funding-checkbox');
+          const inp = row.querySelector('.lender-funding-pay-input');
+          if (cb) cb.checked = true;
+          if (inp && (!inp.value || parseFloat(inp.value) <= 0)) {
+            inp.value = inp.dataset.maxRemaining || '';
+          }
+        });
+        refreshSelectedTotal();
+      });
+    }
+
+    if (unselectAllBtn) {
+      unselectAllBtn.addEventListener('click', () => {
+        rows.forEach(row => {
+          const cb = row.querySelector('.lender-funding-checkbox');
+          if (cb) cb.checked = false;
+        });
+        refreshSelectedTotal();
+      });
+    }
+
+    refreshSelectedTotal();
+  });
+
+  // 2. Multi-lender inline expense tagging forms
   document.querySelectorAll('.quick-tag-form').forEach(form => {
     const container = form.querySelector('.inline-funding-rows');
     const addBtn = form.querySelector('.add-inline-funding-btn');

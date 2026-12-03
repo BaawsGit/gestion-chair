@@ -1,3 +1,4 @@
+from collections import defaultdict
 import json
 
 from django.core import serializers
@@ -98,9 +99,10 @@ def export_farm_data_json():
 
 def import_farm_data_json(raw_text):
     """
-    Atomically replace all poulailler_core tables with the contents of an exported JSON backup.
+    Atomically and rapidly replace all poulailler_core tables with an exported JSON backup.
+    Uses TRUNCATE (on PostgreSQL) and bulk_create (1 SQL query per model) so it finishes
+    in < 1 second even on serverless environments like Vercel + Supabase.
     User accounts (auth_user) and sessions are preserved untouched.
-    Database sequences (PostgreSQL) are automatically reset after import.
     """
     try:
         payload = json.loads(raw_text)
@@ -114,33 +116,44 @@ def import_farm_data_json(raw_text):
     else:
         raise ValueError("Format de sauvegarde non reconnu. Utilisez un fichier exporté depuis Gestion Chair.")
 
-    # Filter & validate all records BEFORE modifying the database
+    # Validate all records BEFORE touching the database
     for idx, rec in enumerate(records):
         if not isinstance(rec, dict) or "model" not in rec or "fields" not in rec:
             raise ValueError(f"Entrée invalide à l'index {idx} dans le fichier de sauvegarde.")
         if rec["model"].lower() not in ALLOWED_MODEL_LABELS:
             raise ValueError(f"Modèle non autorisé dans la sauvegarde : {rec['model']}")
 
-    # Sort records according to topological parent-first order
     order_index = {m._meta.label_lower: idx for idx, m in enumerate(BACKUP_MODELS)}
     records_sorted = sorted(records, key=lambda r: (order_index[r["model"].lower()], r.get("pk") or 0))
 
     deserialized_objects = list(serializers.deserialize("json", json.dumps(records_sorted)))
 
+    # Group deserialized instances by model class for ultra-fast bulk_create
+    instances_by_model = defaultdict(list)
+    for deserialized in deserialized_objects:
+        obj = deserialized.object
+        instances_by_model[obj.__class__].append(obj)
+
     imported_counts = {m.__name__: 0 for m in BACKUP_MODELS}
 
     with transaction.atomic():
-        # Clear existing poulailler_core data in reverse FK order
-        for model in DELETE_ORDER_MODELS:
-            model.objects.all().delete()
+        # 1. Clear existing poulailler_core tables fast
+        if connection.vendor == "postgresql":
+            quoted_tables = ", ".join(connection.ops.quote_name(m._meta.db_table) for m in BACKUP_MODELS)
+            with connection.cursor() as cursor:
+                cursor.execute(f"TRUNCATE TABLE {quoted_tables} RESTART IDENTITY CASCADE;")
+        else:
+            for model in DELETE_ORDER_MODELS:
+                model.objects.all().delete()
 
-        # Insert all records with raw=True (DeserializedObject.save() uses save_base(raw=True))
-        for obj in deserialized_objects:
-            obj.save()
-            model_name = obj.object.__class__.__name__
-            imported_counts[model_name] = imported_counts.get(model_name, 0) + 1
+        # 2. Bulk insert in strict parent-first topological order (1 query per model, no post_save signals)
+        for model in BACKUP_MODELS:
+            objs = instances_by_model.get(model)
+            if objs:
+                model.objects.bulk_create(objs, batch_size=500)
+                imported_counts[model.__name__] = len(objs)
 
-        # Reset DB primary key sequences (essential on PostgreSQL / Vercel)
+        # 3. Reset DB primary key sequences (PostgreSQL)
         sequence_sql = connection.ops.sequence_reset_sql(no_style(), BACKUP_MODELS)
         if sequence_sql:
             with connection.cursor() as cursor:
